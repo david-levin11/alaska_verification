@@ -26,6 +26,9 @@ def load_function(path, name, namespace, class_name=None):
 
 def sample(element, values):
     date = pd.Timestamp("2026-06-02", tz="UTC")
+    if element == 'temp2m':
+        return pd.DataFrame({'stid': 'A', 'valid_time': date, 'temp_2m_f': values,
+                             'lat': [str(60 + i) for i in range(len(values))]})
     start = date + pd.Timedelta(hours=12 if element == "maxt" else 0)
     end = start + pd.Timedelta(hours=18)
     return pd.DataFrame([
@@ -35,7 +38,7 @@ def sample(element, values):
     ])
 
 
-@pytest.mark.parametrize("element", ["maxt", "mint"])
+@pytest.mark.parametrize("element", ["maxt", "mint", "temp2m"])
 @pytest.mark.parametrize("local", [True, False])
 @pytest.mark.parametrize("existing", [True, False])
 def test_runner_keeps_latest_temperature(tmp_path, element, local, existing):
@@ -62,6 +65,7 @@ def test_runner_keeps_latest_temperature(tmp_path, element, local, existing):
         def fetch_tmax_12to06_timeseries(self, *args):
             return incoming.copy()
         fetch_tmin_00to18_timeseries = fetch_tmax_12to06_timeseries
+        fetch_observations = fetch_tmax_12to06_timeseries
         write_local_output = local_writer
         write_to_s3 = s3_writer
     ns = dict(pd=pd, config=config, ObsArchiver=FakeArchiver,
@@ -74,8 +78,8 @@ def test_runner_keeps_latest_temperature(tmp_path, element, local, existing):
         sample(element, [40., 45.]).to_parquet(path, index=False)
     run(pd.Timestamp("2026-06-02"), pd.Timestamp("2026-06-02"), element, local)
     result = pd.read_parquet(path)
-    value = "tmax" if element == "maxt" else "tmin"
-    assert not result.duplicated(KEYS).any()
+    value = {"maxt": "tmax", "mint": "tmin", "temp2m": "temp_2m_f"}[element]
+    assert not result.duplicated(["stid", "valid_time"] if element == "temp2m" else KEYS).any()
     assert result.set_index("stid")[value].to_dict() == {"A": 49., "B": 51.}
     assert result.loc[result.stid == "A", "lat"].iloc[0] == "61"
     # Repeating the same request does not add rows.

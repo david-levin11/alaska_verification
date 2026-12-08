@@ -499,6 +499,14 @@ class ObsArchiver(Archiver):
                     df = self.process_obs_data(stations) if stations else pd.DataFrame()
                     if not isinstance(df, pd.DataFrame):
                         raise TypeError("process_obs_data must return a DataFrame")
+                    if "temp_2m_f" in df:
+                        values = pd.to_numeric(df["temp_2m_f"], errors="coerce")
+                        df = df.loc[values.abs().lt(float("inf"))].copy()
+                        if not df.empty:
+                            units = str(obs_json.get("UNITS", {}).get("air_temp", "")).strip().lower()
+                            if units not in {"fahrenheit", "f", "degf", "°f", "degrees fahrenheit"}:
+                                raise ValueError("Expected Synoptic air temperature in Fahrenheit")
+                            df["temp_2m_f"] = values.loc[df.index]
                     all_obs.append(df)
                     returned_count += len(stations)
                     print(f"OBS batch: requested={len(chunk)}, returned={len(stations)}")
@@ -539,7 +547,9 @@ class ObsArchiver(Archiver):
                     "NWSCWA": zone_info.get("cwa")
                 }
                 for var in self.obs_parse:
-                    values = obs_data.get(var, [])
+                    values = obs_data.get(var) or []
+                    if var == "air_temp_set_1" and not values:
+                        values = obs_data.get("air_temp_set_1d") or []
                     record[var] = values[t] if t < len(values) else None
 
                 all_records.append(record)

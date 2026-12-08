@@ -69,6 +69,22 @@ These dates select initialization cycles, not observation/forecast valid dates.
 The existing model station inventory is used. Observed MinRH is described
 below; verification-app support remains separate work.
 
+## Observed 2-meter air temperature
+
+The daily observation job archives timestamped Synoptic air-temperature reports
+in Fahrenheit under `model/obs/temp2m/YYYY_MM_archive.parquet` for Alaska and
+`hawaii/model/obs/temp2m/` for Hawaii. The value column is `temp_2m_f` and
+`valid_time` is the actual UTC report time. Repeat requests keep the latest
+value for each station and timestamp. Custom `OBS_ELEMENTS` overrides must
+include `temp2m` to archive it.
+
+Backfill dates that already have HRRR, RRFS, or derived REFS temperature forecasts
+with the observation-only command. For example:
+
+```shell
+python run_obs_archiver.py --region alaska --element temp2m --start 202610010000 --end 202610072359 --local
+```
+
 ## Observed minimum relative humidity
 
 `run_obs_archiver.py --element minrh` requests Synoptic relative-humidity

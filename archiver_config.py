@@ -44,6 +44,7 @@ OBS_VARS = {"Wind": ["wind_direction", "wind_speed", "wind_gust"],
             "snow24hr": ["precip_intervals", "precip_accum"],
             "snow48hr": ["precip_intervals", "precip_accum"],
             "snow72hr": ["precip_intervals", "precip_accum"],
+            "temp2m": ["air_temp"],
             "maxt": ["air_temp"],
             "mint": ['air_temp'],
             "rh": ['relative_humidity'],
@@ -52,6 +53,7 @@ OBS_VARS = {"Wind": ["wind_direction", "wind_speed", "wind_gust"],
 OBS_PARSE_VARS = {"Wind": ["wind_direction_set_1", "wind_speed_set_1", "wind_gust_set_1"],
                   "precip24hr": ["precip_24h"],
                   "precip6hr": ["precip_6h"],
+                  "temp2m": ["air_temp_set_1"],
                   "maxt": ["max_t"],
                   "mint": ["min_t"],
                   "rh": ["relative_humidity_set_1"],
@@ -63,6 +65,7 @@ OBS_RENAME_MAP = {
         "wind_direction_set_1": "obs_wind_dir_deg",
         "wind_gust_set_1": "obs_wind_gust_kts"
     },
+    "temp2m": {"air_temp_set_1": "temp_2m_f"},
     "rh": {
         "relative_humidity_set_1": "rh"
     }

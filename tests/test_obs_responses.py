@@ -164,6 +164,29 @@ class ObservationResponses(unittest.TestCase):
         self.assertTrue(self.run_fetch([], []).empty)
         self.get.assert_not_called()
 
+    def test_temperature_timeseries_preserves_utc_reports_and_fahrenheit(self):
+        from obs_archiver import ObsArchiver
+        from unittest.mock import patch
+        import archiver_config as config
+
+        payload = {'SUMMARY': {'RESPONSE_CODE': 1}, 'UNITS': {'air_temp': 'Fahrenheit'},
+                   'STATION': [{'STID': 'A', 'OBSERVATIONS': {
+                       'date_time': ['2026-10-06T00:53:00Z', '2026-10-06T01:53:00Z',
+                                     '2026-10-06T02:53:00Z'],
+                       'air_temp_set_1d': [-40, '32.5', None]}}]}
+        with patch.object(config, 'ELEMENT', 'temp2m'), patch.object(config, 'MAX_RETRIES', 1):
+            archiver = ObsArchiver(config)
+            archiver.station_metadata = {}
+            with patch('obs_archiver.requests.get', return_value=self.response(payload)) as get:
+                result = archiver.fetch_observations(['A'], '202610060000', '202610070000')
+                self.assertEqual(get.call_args.kwargs['params']['vars'], 'air_temp')
+                self.assertEqual(get.call_args.kwargs['params']['units'], 'english')
+                self.assertEqual(result.temp_2m_f.tolist(), [-40., 32.5])
+                self.assertEqual(result.valid_time.iloc[0], pd.Timestamp('2026-10-06 00:53Z'))
+                payload['UNITS']['air_temp'] = 'Celsius'
+                with self.assertRaises(RuntimeError):
+                    archiver.fetch_observations(['A'], '202610060000', '202610070000')
+
     def test_success_with_empty_station_array(self):
         self.assertTrue(self.run_fetch([self.response({'SUMMARY': {'RESPONSE_CODE': 1}, 'STATION': []})]).empty)
         self.sleep.assert_not_called()

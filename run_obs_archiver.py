@@ -11,8 +11,8 @@ def run_monthly_obs_archiving(start, end, element, use_local, region='alaska'):
     config.configure_region(region)
     if element.lower() == "wind":
         element = element.capitalize()  # "wind" → "Wind", etc.
-    elif element.lower() == 'minrh':
-        element = 'minrh'
+    elif element.lower() in ('minrh', 'temp2m'):
+        element = element.lower()
     if element not in config.OBS_VARS:
         print(f"❌ Element '{element}' not recognized. Valid options: {list(config.OBS_VARS.keys())}")
         sys.exit(1)
@@ -30,7 +30,8 @@ def run_monthly_obs_archiving(start, end, element, use_local, region='alaska'):
         ["stid", "date", "window_start", "window_end"]
         if element in ("maxt", "mint", "minrh") else
         ["stid", "accum_hours", "end_time"]
-        if element in ("precip6hr", "precip24hr") else None
+        if element in ("precip6hr", "precip24hr") else
+        ["stid", "valid_time"] if element == "temp2m" else None
     )
 
     config.ELEMENT = element
@@ -46,7 +47,7 @@ def run_monthly_obs_archiving(start, end, element, use_local, region='alaska'):
             chunk_end = end
 
         print(f"\n📆 Fetching OBS {element} from {current:%Y-%m-%d} to {chunk_end:%Y-%m-%d}")
-        if element == "Wind":
+        if element in ("Wind", "rh", "temp2m"):
             df = archiver.fetch_observations(stations, current.strftime("%Y%m%d%H%M"), chunk_end.strftime("%Y%m%d%H%M"))
         elif element == "precip24hr":
             df = archiver.fetch_precip_rolling(stations, current.strftime("%Y%m%d%H%M"), chunk_end.strftime("%Y%m%d%H%M"),accum_hours=24, step_hours=6)
@@ -56,10 +57,10 @@ def run_monthly_obs_archiving(start, end, element, use_local, region='alaska'):
             df = archiver.fetch_tmax_12to06_timeseries(stations,current.strftime("%Y%m%d%H%M"), chunk_end.strftime("%Y%m%d%H%M"))
         elif element == "mint":
             df = archiver.fetch_tmin_00to18_timeseries(stations,current.strftime("%Y%m%d%H%M"), chunk_end.strftime("%Y%m%d%H%M"))
-        elif element == "rh":
-            df = archiver.fetch_observations(stations, current.strftime("%Y%m%d%H%M"), chunk_end.strftime("%Y%m%d%H%M"))
         elif element == 'minrh':
             df = archiver.fetch_minrh_18to06_timeseries(stations,current.strftime('%Y%m%d%H%M'),chunk_end.strftime('%Y%m%d%H%M'))
+        if element == "temp2m" and not df.empty:
+            df["valid_time"] = pd.to_datetime(df["valid_time"], utc=True).dt.as_unit("us")
         print(df.head(10))
         #df.to_csv("test_obs.csv")
         if df.empty:
