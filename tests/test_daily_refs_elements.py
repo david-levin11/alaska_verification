@@ -99,6 +99,19 @@ def test_disabled_refs(tmp_path):
     assert result.returncode == 0 and not refs
 
 
+@pytest.mark.parametrize('region', ['alaska', 'hawaii'])
+def test_daily_temperature_observations_enabled_by_default(tmp_path, region):
+    result, records, _, _ = run_wrapper(tmp_path, REGION=region, MODELS='rrfs',
+        RUN_OBS='1', RUN_REFS='0', REFS_ELEMENTS='Wind rh temp2m',
+        RUN_OBS_EXP='0', RUN_OBS_12HR='0', OBS_ELEMENTS='')
+    assert result.returncode == 0, result.stderr
+    commands = [r for r in records if r[0] == 'run_obs_archiver.py']
+    temperature = [r for r in commands if r[r.index('--element') + 1] == 'temp2m']
+    assert len(temperature) == 1
+    assert temperature[0][temperature[0].index('--region') + 1] == region
+    assert '--local' in temperature[0]
+
+
 def test_override_case_and_flags(tmp_path):
     result, _, refs, log = run_wrapper(tmp_path, REFS_ELEMENTS='Wind rh',
                                       FAIL_MODEL='rrfsens', FAIL_ELEMENT='wind',

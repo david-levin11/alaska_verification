@@ -29,6 +29,7 @@ def run_monthly_obs_archiving(start, end, element, use_local, region='alaska'):
     dedup_columns = (
         ["stid", "date", "window_start", "window_end"]
         if element in ("maxt", "mint", "minrh") else
+        ["stid", "valid_time"] if element == "temp2m" else
         ["stid", "accum_hours", "end_time"]
         if element in ("precip6hr", "precip24hr") else None
     )
@@ -56,7 +57,7 @@ def run_monthly_obs_archiving(start, end, element, use_local, region='alaska'):
             df = archiver.fetch_tmax_12to06_timeseries(stations,current.strftime("%Y%m%d%H%M"), chunk_end.strftime("%Y%m%d%H%M"))
         elif element == "mint":
             df = archiver.fetch_tmin_00to18_timeseries(stations,current.strftime("%Y%m%d%H%M"), chunk_end.strftime("%Y%m%d%H%M"))
-        elif element == "rh":
+        elif element in ("rh", "temp2m"):
             df = archiver.fetch_observations(stations, current.strftime("%Y%m%d%H%M"), chunk_end.strftime("%Y%m%d%H%M"))
         elif element == 'minrh':
             df = archiver.fetch_minrh_18to06_timeseries(stations,current.strftime('%Y%m%d%H%M'),chunk_end.strftime('%Y%m%d%H%M'))

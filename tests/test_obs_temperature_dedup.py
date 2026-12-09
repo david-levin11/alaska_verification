@@ -81,3 +81,43 @@ def test_runner_keeps_latest_temperature(tmp_path, element, local, existing):
     # Repeating the same request does not add rows.
     run(pd.Timestamp("2026-06-02"), pd.Timestamp("2026-06-02"), element, local)
     pd.testing.assert_frame_equal(result, pd.read_parquet(path))
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_instantaneous_temperature_preserves_times_and_replaces_duplicates(tmp_path, local):
+    config = SimpleNamespace(configure_region=Mock(), OBS_VARS={"temp2m": ["air_temp"]},
+        OBS=str(tmp_path), MODEL_DIR=str(tmp_path), S3_URLS={"obs": str(tmp_path) + "/"})
+    writer_ns = dict(pd=pd, Path=Path, fsspec=SimpleNamespace(filesystem=lambda *a, **k:
+        SimpleNamespace(exists=lambda p: Path(p).exists(), open=lambda p, mode: open(p, mode))))
+    report_times = pd.to_datetime(["2026-06-02T00:53Z", "2026-06-02T01:53Z"])
+    batches = [pd.DataFrame(dict(stid=["A", "A"], valid_time=report_times, temp2m=[40., 41.])),
+               pd.DataFrame(dict(stid=["A"], valid_time=report_times[:1], temp2m=[39.]))]
+    class FakeArchiver:
+        def __init__(self, cfg): pass
+        def get_station_metadata(self): return ["A"]
+        def fetch_observations(self, *args): return batches.pop(0)
+        write_local_output = load_function("archiver_base.py", "write_local_output", writer_ns, "Archiver")
+        write_to_s3 = load_function("archiver_base.py", "write_to_s3", writer_ns, "Archiver")
+    run = load_function("run_obs_archiver.py", "run_monthly_obs_archiving",
+        dict(pd=pd, config=config, ObsArchiver=FakeArchiver, os=os, sys=sys))
+    for _ in range(2):
+        run(pd.Timestamp("2026-06-02"), pd.Timestamp("2026-06-02"), "temp2m", local)
+    path = tmp_path / ("obs/temp2m/2026_06_archive.parquet" if local else
+                       "2026_06_obs_temp2m_archive.parquet")
+    result = pd.read_parquet(path).sort_values("valid_time")
+    assert result.valid_time.tolist() == list(report_times)
+    assert result.temp2m.tolist() == [39., 41.]
+
+
+def test_temperature_parser_preserves_freezing_and_negative_values():
+    parse = load_function("obs_archiver.py", "process_obs_data", dict(pd=pd), "ObsArchiver")
+    instance = SimpleNamespace(config=SimpleNamespace(ELEMENT="temp2m",
+        OBS_RENAME_MAP={"temp2m": {"air_temp_set_1": "temp2m"}}),
+        obs_parse=["air_temp_set_1"], station_metadata={"A": {"cwa": "AJK"}})
+    result = parse(instance, [dict(STID="A", OBSERVATIONS=dict(
+        date_time=[f"2026-06-02T{hour:02d}:53:00Z" for hour in range(5)],
+        air_temp_set_1=[0, -12., None, "bad", float('inf')]))])
+    assert result.temp2m.tolist() == [0., -12.]
+    assert result.valid_time.dt.minute.tolist() == [53, 53]
+    assert result.NWSCWA.tolist() == ["AJK", "AJK"]
+    assert result.temp_units.tolist() == ["F", "F"]
