@@ -552,6 +552,13 @@ class ObsArchiver(Archiver):
         rename_map = self.config.OBS_RENAME_MAP[self.config.ELEMENT]
         df.rename(columns=rename_map, inplace=True)
 
+        if self.config.ELEMENT == "temp2m" and not df.empty:
+            # Retain original UTC report times for tolerance-based verification.
+            # Missing reports must not overwrite a previously archived value.
+            df["temp2m"] = pd.to_numeric(df["temp2m"], errors="coerce")
+            df = df.loc[df["temp2m"].notna() & ~df["temp2m"].isin([float('inf'), -float('inf')])].copy()
+            df["temp_units"] = "F"  # fetch_observations requests English units
+
         return df
     
     def _chunk_station_ids(self, station_ids, chunk_size=50):
@@ -580,7 +587,7 @@ if __name__ == "__main__":
         df_obs = obs_archiver.fetch_precip_rolling(stations, config.OBS_START, config.OBS_END, accum_hours=6, step_hours=6)
     elif config.ELEMENT == "Wind":
         df_obs = obs_archiver.fetch_observations(stations, config.OBS_START, config.OBS_END)
-    elif config.ELEMENT == "rh":
+    elif config.ELEMENT in ("rh", "temp2m"):
         df_obs = obs_archiver.fetch_observations(stations, config.OBS_START, config.OBS_END)
     elif config.ELEMENT == "minrh":
         df_obs = obs_archiver.fetch_minrh_18to06_timeseries(stations, config.OBS_START, config.OBS_END)

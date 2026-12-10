@@ -121,6 +121,29 @@ For ad hoc imports of local experimental NDFD NetCDF exports, see
 [EXPERIMENTAL_NDFD.md](EXPERIMENTAL_NDFD.md). The manual importer writes separate
 `model/ndfd_exp/` archives and supports a configurable input directory.
 
+## Instantaneous temperature observations
+
+The daily observation job includes `temp2m` by default for Alaska and Hawaii.
+It requests Synoptic `air_temp` in Fahrenheit and archives the primary sensor's
+available reports at their original UTC timestamps, including off-hour reports.
+Reports are not rounded, interpolated, or averaged into hourly bins. Non-numeric
+and nonfinite temperatures are omitted; zero and negative values are retained.
+Local files are `model/obs/temp2m/YYYY_MM_archive.parquet`, with columns
+`stid`, `valid_time`, `temp2m`, `temp_units` (`F`), location, and WFO/zone metadata.
+Reruns keep the last value for each station and report timestamp.
+
+If your cron launcher overrides `OBS_ELEMENTS`, add `temp2m` to that list.
+Otherwise the ordinary `RUN_OBS=1` daily job collects it automatically. Existing
+archives are not backfilled automatically. To backfill a chosen UTC range:
+
+```sh
+python run_obs_archiver.py --region alaska --element temp2m --start 2026-12-01 --end 2026-12-09 --local
+```
+
+These are station air-temperature observations used to verify model 2 m
+temperature; actual station sensor heights can vary. This does not change
+MaxT/MinT observation windows or add temperature forecasts to other models.
+
 ## REFS ensemble archiving
 
 See [REFS.md](REFS.md) for archiving the five RRFS perturbed members, combining
