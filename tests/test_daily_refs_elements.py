@@ -26,6 +26,8 @@ if args[0] == 'run_model_archiver.py':
 if args[0] == 'run_refs_processing.py':
     if option('--elements') == os.environ.get('FAIL_REFS', ''):
         sys.exit(1)
+if args[0] == 'run_urma_extrema.py' and os.environ.get('FAIL_URMA_EXTREMA') == '1':
+    sys.exit(1)
 if args[0] == 'import_ndfd_experimental.py' and os.environ.get('FAIL_EXPERIMENTAL') == '1':
     sys.exit(1)
 if args[0] == 'run_obs_forecast_windows.py':
@@ -97,6 +99,32 @@ def test_non_refs_source_failure_does_not_skip_refs(tmp_path):
 def test_disabled_refs(tmp_path):
     result, _, refs, _ = run_wrapper(tmp_path, RUN_REFS='0')
     assert result.returncode == 0 and not refs
+
+
+def test_urma_fields_and_extrema_follow_temperature_job(tmp_path):
+    result, records, _, log = run_wrapper(tmp_path, MODELS='urma', RUN_REFS='0')
+    assert result.returncode == 0, result.stderr
+    assert [r[r.index('--element')+1] for r in records if r[0]=='run_model_archiver.py'] == [
+        'Wind', 'Gust', 'temp2m', 'dewpoint2m', 'rh']
+    command = next(r for r in records if r[0]=='run_urma_extrema.py')
+    assert '--local' in command
+    assert command[command.index('--start')+1] == '202610060000'
+    assert command[command.index('--end')+1] == '202610130000'
+    assert 'OK: URMA temperature extrema' in log
+
+
+def test_urma_temperature_failure_skips_extrema_but_not_other_fields(tmp_path):
+    result, records, _, log = run_wrapper(tmp_path, MODELS='urma', RUN_REFS='0',
+        FAIL_MODEL='urma', FAIL_ELEMENT='temp2m')
+    assert result.returncode == 1
+    assert not any(r[0]=='run_urma_extrema.py' for r in records)
+    assert any('dewpoint2m' in r for r in records)
+    assert 'Skipping URMA extrema' in log
+
+
+def test_urma_extrema_failure_propagates(tmp_path):
+    result, _, _, log = run_wrapper(tmp_path, MODELS='urma', RUN_REFS='0', FAIL_URMA_EXTREMA='1')
+    assert result.returncode == 1 and 'FAILED: URMA temperature extrema' in log
 
 
 @pytest.mark.parametrize('region', ['alaska', 'hawaii'])

@@ -24,6 +24,7 @@
 #   NDFD_EXP_ARCHIVE_ROOT=/local/model              # default: regional model/
 #   RUN_OBS_EXP=1 RUN_OBS_12HR=1                    # both follow RUN_OBS (default 1)
 #   OBS_EXP_LOOKBACK_DAYS=7                         # retry completed recent windows
+#   RUN_URMA_EXTREMA=1                             # derive completed temperature windows
 
 set -Eeuo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -97,7 +98,7 @@ declare -A AVAILABLE_FIELDS=(
   [hrrr]="Wind rh precip6hr snow6hr temp2m"
   [rrfs]="Wind rh precip6hr snow6hr temp2m"
   [rrfsens]="Wind rh precip6hr snow6hr temp2m"
-  [urma]="Wind"
+  [urma]="Wind Gust temp2m dewpoint2m rh"
 )
 
 # NDFD elements (keys of your NDFD_DICT)
@@ -186,6 +187,7 @@ for model in "${MODEL_LIST[@]}"; do
 done
 RC=0
 declare -A REFS_FAILED_SOURCES=()
+URMA_TEMP_FAILED=0
 
 # -------------------------------
 # Main model→element loop (NBM/HRRR/RRFS/URMA/NBMQMD*)
@@ -238,6 +240,7 @@ for model in "${MODEL_LIST[@]}"; do
     else
       log_error "FAILED: model=${model} element=${element} (START=${START} END=${END})" 2>&1 | tee -a "$LOG_FILE"
       RC=1
+      if [[ "$model" == urma && "$element" == temp2m ]]; then URMA_TEMP_FAILED=1; fi
       if [[ "$model" =~ ^(hrrr|rrfs|rrfsens)$ ]]; then
         source_element="${element,,}"
         REFS_FAILED_SOURCES["$source_element"]="${REFS_FAILED_SOURCES[$source_element]:-} $model"
@@ -245,6 +248,32 @@ for model in "${MODEL_LIST[@]}"; do
     fi
   done
 done
+
+# Derive completed temperature windows from stored hourly analyses. Retry recent
+# endpoints, including windows spanning UTC days and calendar months.
+if [[ " ${MODEL_LIST[*]} " == *" urma "* && "${RUN_URMA_EXTREMA:-1}" == 1 ]]; then
+  if [[ "$URMA_TEMP_FAILED" == 1 ]]; then
+    log_error "Skipping URMA extrema because temperature archiving failed" 2>&1 | tee -a "$LOG_FILE"
+  else
+    if [[ -n "${GLOBAL_START:-}" ]]; then
+      URMA_EXTREMA_START="$GLOBAL_START"
+      URMA_EXTREMA_END="$GLOBAL_END"
+    else
+      URMA_EXTREMA_START="$(date -u -d "${BASE_DATE} -6 days 00:00" +%Y%m%d%H%M)"
+      URMA_EXTREMA_END="$(date -u -d "${BASE_DATE} +1 day 00:00" +%Y%m%d%H%M)"
+    fi
+    extrema_cmd=(python run_urma_extrema.py "${REGION_ARGS[@]}" --start "$URMA_EXTREMA_START"
+                 --end "$URMA_EXTREMA_END" "${STORAGE_ARGS[@]}")
+    if [[ "${DRY_RUN:-0}" == 1 ]]; then
+      log_info "DRY_RUN: ${extrema_cmd[*]}" | tee -a "$LOG_FILE"
+    elif "${extrema_cmd[@]}" >>"$LOG_FILE" 2>&1; then
+      log_info "OK: URMA temperature extrema" | tee -a "$LOG_FILE"
+    else
+      log_error "FAILED: URMA temperature extrema" 2>&1 | tee -a "$LOG_FILE"
+      RC=1
+    fi
+  fi
+fi
 
 # Process each element independently after all selected source jobs finish.
 # A failed source or statistics job must not block unrelated derived fields.
