@@ -9,6 +9,38 @@ FIELDS = {
 }
 
 
+def decode_wind(messages):
+    """Read analyzed 10 m speed/direction/gust, without substituting U/V."""
+    specifications = (
+        ('wind_speed_kt', 1, {'10si', 'si10', 'ws', 'wind'}, False),
+        ('wind_dir_deg', 0, {'10wdir', 'wdir10', 'wdir'}, True),
+        ('wind_gust_kt', 22, {'gust', 'i10fg', '10fg'}, False),
+    )
+    selected, output = [], {}
+    for column, number, aliases, direction in specifications:
+        found = [m for m in messages if m.typeOfLevel == 'heightAboveGround' and m.level == 10
+                 and ((getattr(m, 'parameterCategory', None) == 2 and
+                       getattr(m, 'parameterNumber', None) == number) or m.shortName in aliases)]
+        if len(found) != 1:
+            raise ValueError(f'URMA wind: expected exactly one field for {column}')
+        message = found[0]
+        units = {'Degree true', 'degree true', 'degrees', 'deg', 'Degree', 'degree'} if direction else {'m s**-1','m s-1','m/s'}
+        if message.units not in units:
+            raise ValueError(f'URMA {column}: unexpected units {message.units}')
+        if pd.Timestamp(message.validDate) != pd.Timestamp(message.analDate):
+            raise ValueError('URMA wind requires analysis time equal to valid time')
+        if selected and (message.validDate != selected[0].validDate or any(
+            not np.array_equal(a,b) for a,b in zip(message.latlons(),selected[0].latlons())
+        )):
+            raise ValueError('URMA wind fields have different analysis times or grids')
+        values = np.ma.asarray(message.values, dtype=float).filled(np.nan)
+        values = values if direction else values*1.94384
+        output[column] = np.round(np.where(np.isfinite(values),values,np.nan), 0 if direction else 2)
+        selected.append(message)
+    time = pd.to_datetime(selected[0].validDate, utc=True).tz_convert(None)
+    return time, output
+
+
 def relative_humidity(temperature_k, dewpoint_k):
     """Percent RH relative to liquid water, from unrounded T/Td in kelvin.
 

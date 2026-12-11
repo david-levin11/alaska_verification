@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 import archiver_config as config
-from urma_surface import decode_surface, relative_humidity, temperature_extrema
+from urma_surface import decode_surface, decode_wind, relative_humidity, temperature_extrema
 from run_urma_extrema import process_range
 from test_precip_subset_selection import downloader
 from test_temperature import extraction_function
@@ -23,6 +23,7 @@ def message(field, values, time='2026-12-10T06:00', **changes):
 
 
 @pytest.mark.parametrize('element,ranges', [
+    ('Wind', ['bytes=22322482-25055871', 'bytes=25055872-27789261', 'bytes=27789262-30522651']),
     ('temp2m', ['bytes=7288924-10250081']),
     ('dewpoint2m', ['bytes=10250082-13211239']),
     ('Gust', ['bytes=27789262-30522651']),
@@ -70,7 +71,8 @@ def test_masks_and_invalid_metadata_are_not_silently_decoded():
             latlons=lambda: (np.array([[61.]]),np.array([[-150.]])))], 'rh')
 
 
-def test_production_extractor_uses_urma_subset_and_analysis_timestamps():
+def test_production_extractor_uses_urma_subset_and_analysis_timestamps(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'OBS', str(tmp_path))
     ns = extraction_function()
     class Messages:
         def __enter__(self): return self
@@ -92,6 +94,50 @@ def test_production_extractor_uses_urma_subset_and_analysis_timestamps():
     assert result.forecast_hour.eq(0).all()
     assert result.init_time.eq(result.valid_time).all()
     assert calls[0][1]['require_all_matches']
+
+
+def wind_messages():
+    return [message('Gust', values, shortName=name, units=units,
+        parameterCategory=2, parameterNumber=number) for name,units,number,values in (
+            ('10wdir','Degree true',0,[90.,180.]),
+            ('10si','m s**-1',1,[5.,10.]),
+            ('gust','m s**-1',22,[7.,12.]))]
+
+
+def test_wind_archive_contains_speed_direction_and_gust():
+    time, arrays = decode_wind(wind_messages())
+    assert time == pd.Timestamp('2026-12-10T06:00')
+    assert set(arrays) == {'wind_speed_kt','wind_dir_deg','wind_gust_kt'}
+    np.testing.assert_allclose(arrays['wind_speed_kt'],[[9.72,19.44]])
+    np.testing.assert_allclose(arrays['wind_gust_kt'],[[13.61,23.33]])
+    assert arrays['wind_dir_deg'].tolist() == [[90.,180.]]
+    with pytest.raises(ValueError,match='wind_gust_kt'):
+        decode_wind(wind_messages()[:-1])
+
+
+def test_wind_extraction_reuses_temperature_grid_cache(tmp_path, monkeypatch):
+    from urma_grid_cache import _MEMORY
+    monkeypatch.setattr(config,'OBS',str(tmp_path))
+    stations = pd.DataFrame(dict(stid=['A','B'],latitude=[60,60],longitude=[-150,-149]))
+    def run(element, fields):
+        ns = extraction_function()
+        class Messages:
+            def __enter__(self): return self
+            def __exit__(self,*a): pass
+            def __iter__(self): return iter(fields)
+        ns.update(pygrib=SimpleNamespace(open=lambda *a:Messages()),
+            download_subset=lambda url,path,*a,**kw:path,
+            parse_date_and_time_from_url=lambda *a:('20261210','06'))
+        return ns['extract_model_subset_parallel'](['test.grib2'],stations,
+            config.HERBIE_XARRAY_STRINGS[element]['urma'],element,'urma',config)
+    temperature = run('temp2m',[message('temp2m',[273.15,233.15])])
+    assert temperature.temp_2m_f.tolist() == [32.,-40.]
+    _MEMORY.clear()  # Next element's CLI is a fresh process.
+    import urma_grid_cache
+    monkeypatch.setattr(urma_grid_cache,'cKDTree',lambda *a,**kw:pytest.fail('rebuilt cached tree'))
+    wind = run('Wind',wind_messages())
+    assert wind.wind_gust_kt.tolist() == [13.61,23.33]
+    assert wind.wind_speed_kt.tolist() == [9.72,19.44]
 
 
 def temperatures():

@@ -647,6 +647,8 @@ HERBIE_UNIT_CONVERSIONS['temp2m'] = {'hrrr': {}, 'rrfs': {}}
 
 # URMA analyses contain hourly near-surface fields, not forecasts.
 HERBIE_CYCLES['urma'] = '1h'
+HERBIE_XARRAY_STRINGS['Wind']['urma'] = [
+    ':WIND:10 m above ground:', ':WDIR:10 m above ground:', ':GUST:10 m above ground:']
 for _element, _search, _rename in (
     ('Gust', [':GUST:10 m above ground:'], {'gust': 'wind_gust_kt'}),
     ('temp2m', [':TMP:2 m above ground:'], {'t2m': 'temp_2m_f'}),

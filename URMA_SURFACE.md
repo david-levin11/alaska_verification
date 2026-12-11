@@ -4,7 +4,7 @@ The daily model loop now archives these URMA fields:
 
 | Element | GRIB field | Archived value | Units |
 | --- | --- | --- | --- |
-| `Wind` | Existing 10 m wind analysis fields | `wind_speed_kt`, `wind_dir_deg` | knots, degrees |
+| `Wind` | 10 m WIND, WDIR, GUST analysis fields | `wind_speed_kt`, `wind_dir_deg`, `wind_gust_kt` | knots, degrees |
 | `Gust` | `GUST:10 m above ground` | `wind_gust_kt` | knots |
 | `temp2m` | `TMP:2 m above ground` | `temp_2m_f` | Fahrenheit |
 | `dewpoint2m` | `DPT:2 m above ground` | `dewpoint_2m_f` | Fahrenheit |
@@ -13,12 +13,22 @@ The daily model loop now archives these URMA fields:
 URMA is now sampled every hour rather than every three hours, including wind.
 Existing wind files remain compatible; reruns retain the latest duplicate.
 Hourly coverage increases download/processing work. No historical backfill occurs
-simply by updating production. The new fields use the same regional station
-inventory and nearest-grid-point lookup as existing wind extraction. Alaska uses
+simply by updating production. All URMA elements use the same fresh regional
+station discovery as observations, with no active-status, network, observed-variable,
+or Alaska STATE restriction. Alaska's two bounding boxes cover mainland/offshore
+stations and the western Aleutians; returned coordinates are validated locally.
+Inactive stations and listings with missing STATE tags are retained. An old
+active-only metadata CSV is not reused for URMA. Other models' station discovery
+is unchanged. Alaska uses
 `akurma`; Hawaii retains the existing `hiurma` URL routing. The supplied Alaska
 index is the verified field layout; a Hawaii production file still needs checking.
 
-For the new fields, the downloader requests exact byte ranges from the `.idx`.
+For all URMA fields, the downloader requests exact byte ranges from the `.idx`.
+The wind subset explicitly includes WIND, WDIR, and GUST at 10 m. In the supplied
+index these three messages total 8,200,170 bytes, versus more than 39 MB for the
+full file. The wind archive includes gusts; the separate `gust` archive remains
+available for consumers using that directory. Missing required wind messages
+fail extraction rather than silently dropping speed, direction, or gust.
 Temperature/dewpoint use the exact Kelvin offset (273.15). RH is calculated
 from unrounded colocated T/Td on matching grids at the same analysis time using
 100 es(Td)/es(T), with es(Tc)=6.112 exp(17.67 Tc/(Tc+243.5)). This is RH relative
@@ -31,6 +41,26 @@ Local outputs are `model/urma/<element>/YYYY_MM_archive.parquet`, with the
 folder `gust` in lowercase. Instantaneous analyses have `init_time=valid_time`
 and `forecast_hour=0`. Existing S3 outputs retain the naming convention
 `<URMA-prefix>/YYYY_MM_urma_<element>_archive.parquet`.
+
+## Reusable station grid mappings
+
+Station indices are saved under the regional metadata directory,
+`obs/urma_grid_indices/` (or `hawaii/obs/urma_grid_indices/`). This directory is
+outside temporary download storage and survives cleanup, daily batches,
+element changes, and Python restarts. Entries are keyed by the decoded grid
+coordinate fingerprint, station ID, and station latitude/longitude. A changed
+grid, moved station, or new station triggers fresh mapping automatically.
+Removing a station from the current discovery does not extract it from cache.
+The cache contains mappings, not a station-selection list.
+
+For new mappings, a spatial tree replaces per-station whole-grid scans. It uses
+the same maximum latitude/longitude difference metric and first-cell tie rule
+as the legacy lookup, preserving grid-point choices for unchanged stations and
+grids. Extraction selects all station values from each decoded field in one array
+operation. Console logs show whether mappings were computed or reused. No
+manual cache setup is needed; deleting this cache forces a rebuild, without
+changing archive files. Reprocessing older dates adds the newly discovered sites
+and retains the normal latest-record duplicate policy.
 
 ## Temperature extremes
 
