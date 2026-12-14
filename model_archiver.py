@@ -10,8 +10,8 @@ class ModelArchiver(Archiver):
         self.start = start or config.OBS_START  # default fallback
         self.wxelement = wxelement or config.ELEMENT
 
-        # Model extraction should use all active regional Synoptic stations,
-        # regardless of whether they report the requested observed variable.
+        # URMA uses the observation inventory (all statuses, geographic bounds).
+        # Other model sources retain their existing active-station inventory.
         self.station_df = self.ensure_model_metadata()
 
         self.station_df.to_csv(
@@ -21,13 +21,28 @@ class ModelArchiver(Archiver):
 
     def ensure_model_metadata(self):
         """
-        Create/load all-active regional Synoptic station metadata for model extraction.
+        Discover URMA stations like observations; retain other models' inventory.
 
         This metadata is intentionally not element-specific. The model archive
         should contain point forecasts for the full station universe. The obs
         archiver can later restrict to stations that actually report each
         observed element.
         """
+
+        if self.config.MODEL == 'urma':
+            import requests
+            from regional_stations import discover_regional_stations
+            if not self.config.API_KEY:
+                raise ValueError('Set SYNOPTIC_API_KEY before requesting station metadata')
+            stations = discover_regional_stations(self.config.METADATA_URL,
+                self.config.API_KEY, self.config.STATE, self.config.HFMETAR, get=requests.get)
+            # Same inventory as ObsArchiver: all statuses/networks, with local
+            # validation of both mainland/offshore and western Aleutian bounds.
+            meta_df = parse_metadata({'STATION': stations})
+            if meta_df.empty:
+                raise ValueError('No regional stations available for URMA extraction')
+            self._print_station_metadata_summary(meta_df)
+            return meta_df
 
         metadata = f"{self.config.REGION}_all_active_synoptic_station_metadata.csv"
         meta_path = Path(self.config.OBS) / metadata

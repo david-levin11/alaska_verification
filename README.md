@@ -121,6 +121,14 @@ For ad hoc imports of local experimental NDFD NetCDF exports, see
 [EXPERIMENTAL_NDFD.md](EXPERIMENTAL_NDFD.md). The manual importer writes separate
 `model/ndfd_exp/` archives and supports a configurable input directory.
 
+## URMA surface fields
+
+Daily URMA jobs now include gust, 2 m temperature, dewpoint, and RH derived from
+temperature/dewpoint, with hourly analyses. Daily MaxT/MinT products are derived
+from complete eighteen-hour windows matching the existing observation archiver.
+See [URMA_SURFACE.md](URMA_SURFACE.md) for coverage flags, timestamps, paths,
+backfills, and the limitations of extremes calculated from hourly analyses.
+
 ## Instantaneous temperature observations
 
 The daily observation job includes `temp2m` by default for Alaska and Hawaii.

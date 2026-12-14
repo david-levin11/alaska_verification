@@ -1,0 +1,14 @@
+1:0:d=2026121006:HGT:surface:anl:
+2:3644462:d=2026121006:PRES:surface:anl:
+3:7288924:d=2026121006:TMP:2 m above ground:anl:
+4:10250082:d=2026121006:DPT:2 m above ground:anl:
+5:13211240:d=2026121006:UGRD:10 m above ground:anl:
+6:16172398:d=2026121006:VGRD:10 m above ground:anl:
+7:19133556:d=2026121006:SPFH:2 m above ground:anl:
+8:22322482:d=2026121006:WDIR:10 m above ground:anl:
+9:25055872:d=2026121006:WIND:10 m above ground:anl:
+10:27789262:d=2026121006:GUST:10 m above ground:anl:
+11:30522652:d=2026121006:VIS:surface:anl:
+12:33711578:d=2026121006:CEIL:cloud ceiling:anl:
+13:37811577:d=2026121006:HTSGW:surface:anl:
+14:39429456:d=2026121006:TCDC:entire atmosphere (considered as a single layer):anl:

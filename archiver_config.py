@@ -645,6 +645,22 @@ HERBIE_RENAME_MAP['temp2m'] = {
 # Temperature needs an offset, applied explicitly during extraction.
 HERBIE_UNIT_CONVERSIONS['temp2m'] = {'hrrr': {}, 'rrfs': {}}
 
+# URMA analyses contain hourly near-surface fields, not forecasts.
+HERBIE_CYCLES['urma'] = '1h'
+HERBIE_XARRAY_STRINGS['Wind']['urma'] = [
+    ':WIND:10 m above ground:', ':WDIR:10 m above ground:', ':GUST:10 m above ground:']
+for _element, _search, _rename in (
+    ('Gust', [':GUST:10 m above ground:'], {'gust': 'wind_gust_kt'}),
+    ('temp2m', [':TMP:2 m above ground:'], {'t2m': 'temp_2m_f'}),
+    ('dewpoint2m', [':DPT:2 m above ground:'], {'d2m': 'dewpoint_2m_f'}),
+    ('rh', [':TMP:2 m above ground:', ':DPT:2 m above ground:'], {'r2': 'rh'}),
+):
+    AVAILABLE_FIELDS['urma'].append(_element)
+    HERBIE_FORECASTS['urma'][_element] = [0]
+    HERBIE_XARRAY_STRINGS.setdefault(_element, {})['urma'] = _search
+    HERBIE_RENAME_MAP.setdefault(_element, {})['urma'] = _rename
+    HERBIE_UNIT_CONVERSIONS.setdefault(_element, {})['urma'] = {}
+
 # Source runs are archived once; six-hour lagging happens in ensemble_processing.
 RRFS_MEMBERS = ("m001", "m002", "m003", "m004", "m005")
 MODEL_URLS["rrfs"] = "https://noaa-rrfs-ops-pds.s3.amazonaws.com"

@@ -953,18 +953,11 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
         #print(f"Date tag is: {date_tag} and time tag is {time_tag}")
         local_file = os.path.join(temp_download_dir, f"{date_tag}_{time_tag}_{remote_file}")  # or whatever your directory is
         if model == 'urma':
-            try:
-                r = requests.get(remote_url)
-                if r.status_code in (200, 206):
-                    with open(local_file, 'wb') as f:
-                        f.write(r.content)
-                    return (remote_url, local_file)
-                else:
-                    print(f"❌ Failed to download URMA file: {remote_url}")
-                    return (remote_url, None)
-            except Exception as e:
-                print(f"❌ Exception downloading URMA file: {e}")
-                return (remote_url, None)
+            result = download_subset(remote_url, local_file, search_strings,
+                model=model, element=element, require_all_matches=True)
+            if result is None:
+                raise RuntimeError(f'URMA {element}: required fields unavailable in {remote_url}')
+            return remote_url, result
         elif model == 'nbmqmd':
             downloaded_file = download_subset(
                 remote_url=remote_url,
@@ -1023,7 +1016,32 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
     station_index_cache = {}  # move it here so it's scoped properly
     all_records = []
     # probabilistic data is processed differently due to issues with cfgrib
-    if model == 'nbm' and element in ELEMENTS:
+    if model == 'urma':
+        from urma_surface import decode_surface, decode_wind
+        from urma_grid_cache import station_indices
+        cache_dir = Path(config.OBS)/'urma_grid_indices'
+        for local_file in downloaded_files:
+            with pygrib.open(local_file) as messages:
+                fields = list(messages)
+                if element == 'Wind':
+                    valid_time, arrays = decode_wind(fields)
+                else:
+                    valid_time, values, column = decode_surface(fields, element)
+                    arrays = {column: values}
+                lats, lons = fields[0].latlons()
+                lats, lons, grid_id = grid_coordinates(lats, lons)
+                indices = station_indices(lats, lons, grid_id, station_df, cache_dir)
+                frame = pd.DataFrame(dict(station_id=station_df.stid.to_numpy(),
+                    init_time=valid_time, valid_time=valid_time, forecast_hour=0))
+                for column, values in arrays.items():
+                    frame[column] = values.ravel()[indices]
+                if getattr(config, 'REGION', 'alaska') == 'hawaii':
+                    distance = np.maximum(
+                        np.abs(station_df.latitude.to_numpy(dtype=float)-lats.ravel()[indices]),
+                        np.abs((station_df.longitude.to_numpy(dtype=float)-lons.ravel()[indices]+180)%360-180))
+                    frame = frame.loc[distance <= 0.1]
+                all_records.extend(frame.to_dict('records'))
+    elif model == 'nbm' and element in ELEMENTS:
         for local_file in downloaded_files:
             lead = parse_forecast_hour(local_file)
             with pygrib.open(local_file) as messages:

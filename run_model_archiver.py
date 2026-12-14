@@ -22,6 +22,8 @@ def run_monthly_archiving(start, end, model_name, element, use_local, region='al
     from nbm_deterministic import ELEMENTS, source_model
     if element.lower() == "wind":
         element = element.capitalize()  # "wind" → "Wind", etc.
+    elif model == 'urma':
+        element = 'Gust' if element.lower() == 'gust' else element.lower()
     elif element.lower() in ELEMENTS:
         element = element.lower()
     # Validate
