@@ -20,8 +20,20 @@ stations and the western Aleutians; returned coordinates are validated locally.
 Inactive stations and listings with missing STATE tags are retained. An old
 active-only metadata CSV is not reused for URMA. Other models' station discovery
 is unchanged. Alaska uses
-`akurma`; Hawaii retains the existing `hiurma` URL routing. The supplied Alaska
-index is the verified field layout; a Hawaii production file still needs checking.
+`akurma`; Hawaii retains the existing `hiurma` URL routing. Both supplied indices
+have been checked for the required fields. The Hawaii December 1, 2026 06Z
+production file was also downloaded and decoded for wind/gust, temperature,
+dewpoint, and RH on its 225-by-321 grid.
+
+The live subset-download and station-extraction path was checked at a test point
+near PHNL: wind 9.72 kt, direction 68 degrees, gust 16.76 kt, temperature 75.56 F,
+dewpoint 68.45 F, and RH 78.61%. Combined-wind and dedicated-gust outputs agreed.
+The station mapping cache was reused across all five elements, and an out-of-grid
+test location was excluded. These checks used temporary storage, not production
+archives. Hawaii-specific regressions also cover hourly URLs, byte ranges from
+the supplied index, wrapped longitudes, regional output roots, cross-month
+extrema, and daily orchestration. MaxT/MinT retain the same UTC windows as the
+existing Hawaii observation workflow; they are not Hawaii-local calendar days.
 
 For all URMA fields, the downloader requests exact byte ranges from the `.idx`.
 The wind subset explicitly includes WIND, WDIR, and GUST at 10 m. In the supplied
