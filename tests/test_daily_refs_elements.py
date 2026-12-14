@@ -108,7 +108,7 @@ def test_urma_fields_and_extrema_follow_temperature_job(tmp_path):
         'Wind', 'Gust', 'temp2m', 'dewpoint2m', 'rh']
     command = next(r for r in records if r[0]=='run_urma_extrema.py')
     assert '--local' in command
-    assert command[command.index('--start')+1] == '202610060000'
+    assert command[command.index('--start')+1] == '202610110000'
     assert command[command.index('--end')+1] == '202610130000'
     assert 'OK: URMA temperature extrema' in log
 

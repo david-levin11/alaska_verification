@@ -65,8 +65,10 @@ and retains the normal latest-record duplicate policy.
 ## Temperature extremes
 
 After hourly temperature archiving, the daily wrapper runs `run_urma_extrema.py`.
-It retries the last seven UTC days of window endpoints, reading adjacent monthly
-source archives when needed. It runs only when URMA is selected in `MODELS` and
+It recalculates two UTC days of window endpoints: the daily target date and the
+preceding date, reading adjacent monthly source archives when needed. It uses
+already archived temperatures; hourly downloads still cover only the daily run's
+requested range. It runs only when URMA is selected in `MODELS` and
 can be disabled using `RUN_URMA_EXTREMA=0`. A failed temperature job skips the
 derivation; derivation failures return nonzero while subsequent jobs continue.
 

@@ -259,7 +259,7 @@ if [[ " ${MODEL_LIST[*]} " == *" urma "* && "${RUN_URMA_EXTREMA:-1}" == 1 ]]; th
       URMA_EXTREMA_START="$GLOBAL_START"
       URMA_EXTREMA_END="$GLOBAL_END"
     else
-      URMA_EXTREMA_START="$(date -u -d "${BASE_DATE} -6 days 00:00" +%Y%m%d%H%M)"
+      URMA_EXTREMA_START="$(date -u -d "${BASE_DATE} -1 day 00:00" +%Y%m%d%H%M)"
       URMA_EXTREMA_END="$(date -u -d "${BASE_DATE} +1 day 00:00" +%Y%m%d%H%M)"
     fi
     extrema_cmd=(python run_urma_extrema.py "${REGION_ARGS[@]}" --start "$URMA_EXTREMA_START"
