@@ -1,5 +1,6 @@
 """MinRH routing, native-message validation and unchanged percent extraction."""
 from contextlib import contextmanager
+from io import BytesIO
 from types import SimpleNamespace
 import numpy as np
 import pandas as pd
@@ -29,10 +30,29 @@ def message(**overrides):
 
 
 def mock_grib(monkeypatch, messages):
-    import pygrib
+    import eccodes
+    import ndfd_grib
+    handles = iter(messages)
+    released = []
+    stream = BytesIO()
     @contextmanager
-    def opened(path): yield iter(messages)
-    monkeypatch.setattr(pygrib, 'open', opened)
+    def opened(path, mode):
+        assert mode == 'rb'
+        with stream:
+            yield stream
+    def new_handle(source):
+        assert source is stream
+        assert ndfd_grib._DECODE_LOCK.locked()
+        return next(handles, None)
+    def get(handle, key):
+        assert ndfd_grib._DECODE_LOCK.locked()
+        return handle[key]
+    monkeypatch.setattr(ndfd_grib, 'open', opened, raising=False)
+    monkeypatch.setattr(eccodes, 'codes_grib_new_from_file', new_handle)
+    monkeypatch.setattr(eccodes, 'codes_get_long', get)
+    monkeypatch.setattr(eccodes, 'codes_get_double', get)
+    monkeypatch.setattr(eccodes, 'codes_release', released.append)
+    return stream, released
 
 
 @pytest.mark.parametrize('region,prefix', [('alaska','ZRRZ'),('hawaii','ZRSZ')])
@@ -54,8 +74,10 @@ def test_listing_uses_minrh_folder_and_both_ranges(region, prefix, monkeypatch):
 
 
 def test_actual_message_window(monkeypatch):
-    mock_grib(monkeypatch,[message()])
+    source = message()
+    stream, released = mock_grib(monkeypatch,[source])
     window=read_ndfd_minrh_windows('sample')[0]
+    assert stream.closed and released == [source]
     assert window == dict(init_time=pd.Timestamp('2026-11-04 12:00'),
         window_start=pd.Timestamp('2026-11-04 18:00'),
         window_end=pd.Timestamp('2026-11-05 06:00'),window_hours=12.,
@@ -112,8 +134,31 @@ def test_clipped_first_window_maps_values_by_step_not_grib_order(monkeypatch,tmp
     dict(lengthOfTimeRange=18),dict(indicatorOfUnitForTimeRange=255),
     dict(hourOfEndOfOverallTimeInterval=12)])
 def test_reject_wrong_parameter_or_period(monkeypatch,override):
-    mock_grib(monkeypatch,[message(**override)])
+    source = message(**override)
+    stream, released = mock_grib(monkeypatch,[source])
     with pytest.raises(ValueError): read_ndfd_minrh_windows('wrong')
+    assert stream.closed and released == [source]
+
+
+def test_missing_metadata_releases_handle_and_lock(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    source = message()
+    del source['dataDate']
+    stream, released = mock_grib(monkeypatch, [source])
+    with pytest.raises(KeyError):
+        read_ndfd_minrh_windows('missing-key')
+    assert stream.closed and released == [source]
+    # An exception must not leave the shared decoder lock blocking later jobs.
+    mock_grib(monkeypatch, [message()])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert len(pool.submit(read_ndfd_minrh_windows, 'next').result(timeout=5)) == 1
+
+
+def test_empty_grib_is_rejected(monkeypatch):
+    stream, released = mock_grib(monkeypatch, [])
+    with pytest.raises(ValueError, match='No MinRH GRIB messages'):
+        read_ndfd_minrh_windows('empty')
+    assert stream.closed and released == []
 
 
 @pytest.mark.parametrize('field', ['unknown','minrh'])
