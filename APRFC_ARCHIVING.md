@@ -56,7 +56,7 @@ November partition. Each record includes:
 | `accum_hours`, `window_hours`, `step_hours` | Six or 24 hours; daily reports occur only at 12Z |
 | `precip_total` | Reported nonnegative finite numeric amount |
 | `source_value`, `value_status` | Original CSV value and parsing status |
-| `precip_units` | `unknown` unless explicitly configured after source confirmation |
+| `precip_units` | `in` (inches), confirmed APRFC source units |
 | `source_file_date`, `source_published_at`, `retrieved_at` | File endpoint date, published timestamp, and actual retrieval time |
 | `source_url`, `raw_source_path` | Traceable source and retained original |
 
@@ -70,10 +70,11 @@ aliases for future readers. There is no Synoptic token requirement.
 Blank values remain missing. Unrecognized text, negative numbers and nonfinite
 numbers retain their original text but have a missing numeric value and a
 parsing flag. Trace conventions are not guessed. Published daily totals and
-six-hour values are archived independently even when they disagree. No units
-are converted. Set `APRFC_PRECIP_UNITS=in` or `mm` in the wrapper, or pass
-`--precip-units`, once the source units are confirmed. Existing `unknown` rows
-can be updated by reimporting the raw CSV data in a later enhancement.
+six-hour values are archived independently even when they disagree. APRFC
+amounts are in inches, and both the standalone command and daily wrapper
+default to `precip_units=in`. Amounts are stored without conversion; no unit
+override is needed. If files were archived with the earlier `unknown` label,
+rerunning those source dates updates their records to inches.
 
 Reruns replace matching station/window records. A revised source file replaces
 the full membership of that file, including removing a station that disappeared
