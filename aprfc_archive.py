@@ -1,5 +1,6 @@
 """Preserve APRFC point precipitation reports and observed gauge-status snapshots."""
 import csv
+from decimal import Decimal
 import hashlib
 from io import StringIO
 import json
@@ -17,10 +18,67 @@ PRECIP_URL = 'https://www.weather.gov/source/aprfc/pointQPE/{date}.csv'
 STATUS_URL = 'https://www.weather.gov/aprfc/precipGaugeStatus'
 PRECIP_COLUMNS = ['Station ID', '24-Hr QPE', '12-18Z QPE', '18-00Z QPE',
                   '00-06Z QPE', '06-12Z QPE']
+# Five independently rounded hundredth-inch values can differ by 0.025 in.
+CONSISTENCY_TOLERANCE = Decimal('0.025')
 
 
 def utc(value):
     return pd.to_datetime(value, utc=True)
+
+
+def screen_precipitation(frame):
+    """Add verification fields without editing published amounts or filling gaps.
+
+    This is our cross-duration consistency screen, not an APRFC-issued QC flag.
+    A zero daily total contradicts any positive 6h report, even below the
+    rounding tolerance. Missing daily totals leave valid 6h reports unchecked.
+    """
+    frame = frame.copy()
+    frame['verification_precip_total'] = frame.precip_total
+    frame['verification_eligible'] = frame.value_status.eq('reported')
+    frame['verification_qc_reason'] = 'missing_or_invalid_value'
+    for _, station in frame.groupby(['station_id', 'source_file_date']):
+        daily = station.loc[station.accum_hours.eq(24)].iloc[0]
+        six = station.loc[station.accum_hours.eq(6)]
+        valid = six.loc[six.value_status.eq('reported')]
+        count = len(valid)
+        total = sum((Decimal(value) for value in valid.source_value), Decimal(0))
+        has_daily = daily.value_status == 'reported'
+        daily_total = Decimal(daily.source_value) if has_daily else None
+        difference = total-daily_total if has_daily and count else None
+        if not has_daily:
+            status = 'missing_daily_reference'
+        elif daily_total == 0 and total > 0:
+            status = 'daily_zero_conflict'
+        elif count == 4:
+            status = 'consistent' if abs(difference) <= CONSISTENCY_TOLERANCE else 'complete_mismatch'
+        elif count and difference > CONSISTENCY_TOLERANCE:
+            status = 'partial_exceeds_daily'
+        else:
+            status = 'incomplete'
+        context = dict(six_hour_valid_count=count,
+            six_hour_reported_sum=float(total) if count else float('nan'),
+            daily_precip_total=float(daily_total) if has_daily else float('nan'),
+            six_hour_sum_minus_24hr=float(difference) if difference is not None else float('nan'),
+            precip_consistency_status=status, consistency_tolerance=float(CONSISTENCY_TOLERANCE))
+        for name, value in context.items():
+            frame.loc[station.index, name] = value
+        if has_daily:
+            frame.loc[daily.name, 'verification_qc_reason'] = 'reported_24hr'
+        for index, row in valid.iterrows():
+            reason = status
+            eligible = True
+            if status == 'daily_zero_conflict':
+                eligible = row.precip_total == 0
+                reason = 'daily_zero_reported_zero' if eligible else 'positive_6hr_with_zero_24hr'
+            elif status in ('complete_mismatch', 'partial_exceeds_daily'):
+                eligible = False
+            frame.loc[index, 'verification_eligible'] = eligible
+            frame.loc[index, 'verification_qc_reason'] = reason
+            if not eligible:
+                frame.loc[index, 'verification_precip_total'] = float('nan')
+    frame['six_hour_valid_count'] = frame.six_hour_valid_count.astype('int64')
+    return frame
 
 
 def parse_precip(raw, file_date, retrieved_at, source_url, *, units='in'):
@@ -74,7 +132,7 @@ def parse_precip(raw, file_date, retrieved_at, source_url, *, units='in'):
                 source_published_at=published, retrieved_at=utc(retrieved_at), source_url=source_url))
     if not rows:
         raise ValueError('APRFC precipitation CSV has no station rows')
-    frame = pd.DataFrame(rows)
+    frame = screen_precipitation(pd.DataFrame(rows))
     return {element: batch.reset_index(drop=True) for element, batch in frame.groupby('element')}
 
 
