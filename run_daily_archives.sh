@@ -27,7 +27,7 @@
 #   RUN_URMA_EXTREMA=1                             # derive completed temperature windows
 #   RUN_APRFC=1 RUN_APRFC_STATUS=1                 # Alaska only; follows RUN_OBS by default
 #   APRFC_ARCHIVE_ROOT=/path/model/aprfc            # optional dedicated local/S3 root
-#   APRFC_PRECIP_UNITS=unknown                     # set to in/mm after source confirmation
+#   APRFC_PRECIP_UNITS=in                          # confirmed APRFC source units: inches
 
 set -Eeuo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -425,7 +425,7 @@ if [[ "$REGION" == alaska ]]; then
   [[ -z "${APRFC_ARCHIVE_ROOT:-}" ]] || aprfc_options+=(--archive-root "$APRFC_ARCHIVE_ROOT")
   if [[ "$RUN_APRFC" == 1 ]]; then
     aprfc_cmd=(python run_aprfc_archiver.py "${aprfc_options[@]}" --skip-status
-               --precip-units "${APRFC_PRECIP_UNITS:-unknown}")
+               --precip-units "${APRFC_PRECIP_UNITS:-in}")
     if [[ -n "${GLOBAL_START:-}" ]]; then
       aprfc_cmd+=(--start "$GLOBAL_START" --end "$GLOBAL_END")
     else
