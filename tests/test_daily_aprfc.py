@@ -12,6 +12,7 @@ def test_daily_target_is_previous_days_12z_endpoint(tmp_path):
     assert result.returncode == 0, result.stderr
     precip, status = commands(records)
     assert '--local' in precip and '--skip-status' in precip
+    assert precip[precip.index('--precip-units')+1] == 'in'
     assert precip[precip.index('--date')+1] == '2026-12-20'
     assert '--status-only' in status and '--date' not in status
     assert 'OK: APRFC precipitation' in log and 'OK: APRFC current gauge-status snapshot' in log
