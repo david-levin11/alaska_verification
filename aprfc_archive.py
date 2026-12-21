@@ -23,7 +23,7 @@ def utc(value):
     return pd.to_datetime(value, utc=True)
 
 
-def parse_precip(raw, file_date, retrieved_at, source_url, *, units='unknown'):
+def parse_precip(raw, file_date, retrieved_at, source_url, *, units='in'):
     """Preserve independent reported totals; never derive 24h from 6h values."""
     text = raw.decode('utf-8-sig')
     lines = text.splitlines()
@@ -171,7 +171,7 @@ def download(url, get=get_with_retry):
     return response.content
 
 
-def archive_precipitation(archive, date, *, units='unknown', get=get_with_retry, now=None):
+def archive_precipitation(archive, date, *, units='in', get=get_with_retry, now=None):
     date = utc(date).strftime('%Y-%m-%d')
     url = PRECIP_URL.format(date=date.replace('-', ''))
     raw = download(url, get)
