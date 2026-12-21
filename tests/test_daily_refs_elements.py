@@ -30,6 +30,9 @@ if args[0] == 'run_urma_extrema.py' and os.environ.get('FAIL_URMA_EXTREMA') == '
     sys.exit(1)
 if args[0] == 'import_ndfd_experimental.py' and os.environ.get('FAIL_EXPERIMENTAL') == '1':
     sys.exit(1)
+if args[0] == 'run_aprfc_archiver.py':
+    if '--status-only' in args and os.environ.get('FAIL_APRFC_STATUS') == '1': sys.exit(1)
+    if '--skip-status' in args and os.environ.get('FAIL_APRFC') == '1': sys.exit(1)
 if args[0] == 'run_obs_forecast_windows.py':
     if (option('--profile') == os.environ.get('FAIL_EXP_PROFILE', '')
             and option('--elements') == os.environ.get('FAIL_EXP_ELEMENT', '')):
@@ -44,7 +47,7 @@ if args[0] == 'run_obs_forecast_windows.py':
                REFS_LOOKBACK_DAYS='2', SOURCE_STORAGE='local',
                REFS_THRESHOLD_CONFIG='/tmp/thresholds.json', FAIL_MODEL='',
                FAIL_ELEMENT='', FAIL_REFS='')
-    env.update(RUN_NDFD_EXP='0',RUN_OBS_EXP='',RUN_OBS_12HR='')
+    env.update(RUN_NDFD_EXP='0',RUN_OBS_EXP='',RUN_OBS_12HR='',RUN_APRFC='0',RUN_APRFC_STATUS='0')
     env.update(settings)
     result = subprocess.run(['bash', str(script)] + (wrapper_args or ['2026-10-12']), env=env,
                             capture_output=True, text=True)
