@@ -41,7 +41,8 @@ def test_source_windows_amounts_and_missing_values():
     assert row.window_end == row.valid_time == row.end_time == pd.Timestamp('2026-12-01T12:00Z')
     assert row.accum_hours == 24 and row.precip_total == 0
     assert row.source_published_at == pd.Timestamp('2026-12-01T18:40Z')
-    assert row.precip_units == 'unknown'
+    assert row.precip_units == 'in'
+    assert six.precip_units.eq('in').all()
     edf = six.loc[six.stid == 'EDFA2']
     assert edf.precip_total.sum() == .1  # Never overwrite the independently reported daily value.
     assert edf.end_time.tolist() == list(pd.date_range('2026-11-30T18:00Z', periods=4, freq='6h'))
@@ -87,6 +88,7 @@ def test_month_partitioning_repeat_runs_and_removed_gauges(tmp_path, memory):
     assert len(read('precip6hr/2026_12_archive.parquet')) == 3
     frame = read('precip24hr/2026_12_archive.parquet')
     assert len(frame) == 1 and frame.precip_total.iloc[0] == .55
+    assert frame.precip_units.eq('in').all()
     assert not frame.duplicated(['stid','window_start','window_end']).any()
     raw_paths = archive.fs.glob(archive.path('raw/precip/20261201/*.csv'))
     assert len(raw_paths) == 2  # Both source revisions survive.
