@@ -6,6 +6,45 @@ gauge-status snapshots for a future optional verification mask. It does not
 change existing observations, reject gauges based on the status list, or add
 verification-app controls.
 
+## Six-hour consistency screening
+
+APRFC confirmed that the six-hour amounts should sum to the daily total when
+all reports are present. Daily totals receive greater scrutiny; missing six-hour
+messages can coexist with a valid complete daily report. The archiver therefore
+adds a separate verification value rather than editing the published amounts.
+
+| Situation | Six-hour verification eligibility |
+| --- | --- |
+| All four reports present and sum agrees with daily total within tolerance | Keep all four |
+| Daily total is exactly zero and any six-hour report is positive | Exclude positive reports; keep explicitly reported zeros |
+| Positive daily total disagrees with four complete reports beyond tolerance | Exclude all four |
+| Incomplete six-hour coverage and available sum exceeds daily total beyond tolerance | Exclude all available six-hour reports |
+| Incomplete coverage without a contradiction | Keep valid available reports; missing reports stay missing |
+| Daily report missing or invalid | Keep valid six-hour reports, marked as lacking a daily reference |
+
+The default tolerance is **0.025 inches**, allowing for five independently
+rounded hundredth-inch values (four six-hour reports and one daily total).
+Decimal arithmetic makes the tolerance boundary exact. The zero-daily rule
+applies even to a positive six-hour amount smaller than this tolerance.
+
+Both products include `verification_precip_total`, `verification_eligible`, and
+`verification_qc_reason`. Excluded reports have a missing verification value;
+`precip_total`, `source_value`, and the raw CSV remain unchanged. Valid daily
+totals remain eligible regardless of six-hour disagreement. These flags are
+our consistency screen, not an additional APRFC-issued QC endorsement.
+
+Context fields include `six_hour_valid_count`, `six_hour_reported_sum`,
+`daily_precip_total`, `six_hour_sum_minus_24hr`, `precip_consistency_status`,
+and `consistency_tolerance`. The sum includes only valid available reports;
+it is missing if none exist. The difference can represent a partial sum, so
+consult the report count. It is missing when no six-hour reports or no daily
+reference exist. Missing reports are never filled from a residual.
+
+Future verification readers should use `verification_precip_total` and require
+`verification_eligible=True`. The existing application is not changed here.
+Rerun previously archived source dates to populate these new fields; older rows
+without screening fields must not be interpreted as having passed this screen.
+
 ## Daily scheduling and period dates
 
 The Alaska daily wrapper enables APRFC precipitation and status archiving when
