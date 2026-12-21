@@ -604,9 +604,8 @@ def get_model_file_list(start, end, fcst_hours, cycle, base_url, element, model=
                     print(f"⚠️ Error accessing {idx_url}: {e}")
         else:
             for fh in fcst_hours:
-                # Deterministic QMD MinRH is a daily 12-hour minimum ending
-                # at 06Z. Its leads differ between 00Z and 12Z source cycles.
-                if model == 'nbmqmd' and element == 'minrh' and (init.hour + fh) % 24 != 6:
+                if (model == 'nbmqmd' and element in config.QMD_END_HOURS
+                        and (init.hour + fh) % 24 != config.QMD_END_HOURS[element]):
                     continue
                 if model == 'nbm':
                     fxx = f"f{fh:03d}"

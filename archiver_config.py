@@ -180,7 +180,7 @@ PROBABILISTIC_ELEMENTS = {
     'urma': []
 }
 
-HERBIE_CYCLES = {"nbm": "6h","nbm_exp": "6h", "nbmqmd": "12h", "nbmqmd_exp": "12h", "hrrr": "6h", "rrfs": "6h", "urma": "3h", "gfs": "6h", "rtma_ak": "3h"}
+HERBIE_CYCLES = {"nbm": "6h","nbm_exp": "6h", "nbmqmd": "6h", "nbmqmd_exp": "12h", "hrrr": "6h", "rrfs": "6h", "urma": "3h", "gfs": "6h", "rtma_ak": "3h"}
 
 HERBIE_XARRAY_STRINGS = {'Wind': {'nbm': [':WIND:10 m above', ':WDIR:10 m above', ':GUST:10 m above'],
                                   'nbm_exp': [':WIND:10 m above', ':WDIR:10 m above', ':GUST:10 m above'],
@@ -675,8 +675,12 @@ S3_URLS["rrfsens"] = "s3://alaska-verification/rrfsens/"
 # These deterministic fields come from QMD, but retain NBM archive identity.
 from nbm_deterministic import ELEMENTS as NBM_DETERMINISTIC_QMD_ELEMENTS
 # QMD source lookup only: MinRH is not exposed as a percentile NBMQMD element.
-# Filter this union to the source cycle's 06Z endpoints when building URLs.
-HERBIE_FORECASTS['nbmqmd']['minrh'] = list(range(18, 175, 12))
+# Candidate leads across all four initializations. URL generation selects
+# the daily valid hour for each extremum before requesting indexes.
+QMD_END_HOURS = {'maxt': 6, 'mint': 18, 'minrh': 6}
+for _field in ('maxt', 'mint'):
+    HERBIE_FORECASTS['nbmqmd'][_field] = list(range(18, 175, 6))
+HERBIE_FORECASTS['nbmqmd']['minrh'] = list(range(12, 175, 6))
 HERBIE_XARRAY_STRINGS['minrh'] = {'nbmqmd': [':MINRH:2 m above ground:']}
 HERBIE_REQUIRED_PHRASES['minrh'] = {'nbmqmd': [':MINRH:2 m above ground:']}
 HERBIE_EXCLUDE_PHRASES['minrh'] = {}
