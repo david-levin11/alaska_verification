@@ -49,6 +49,46 @@ def test_source_windows_amounts_and_missing_values():
     assert six.window_hours.eq(6).all()
     missing = six.loc[(six.stid == 'SHLA2') & (six.source_column == '06-12Z QPE')].iloc[0]
     assert pd.isna(missing.precip_total) and missing.source_value == '' and missing.value_status == 'missing'
+    assert edf.verification_eligible.tolist() == [True, True, False, True]
+    assert pd.isna(edf.verification_precip_total.iloc[2])
+    assert row.verification_eligible and row.verification_precip_total == 0
+
+
+@pytest.mark.parametrize('daily,values,eligible,status', [
+    ('0.00', ['0.00','0.00','0.10','0.00'], [True,True,False,True], 'daily_zero_conflict'),
+    ('0.00', ['0.01','0.00','0.00',''], [False,True,True,False], 'daily_zero_conflict'),
+    ('0.40', ['0.10']*4, [True]*4, 'consistent'),
+    ('0.42', ['0.10']*4, [True]*4, 'consistent'),
+    ('0.425', ['0.10']*4, [True]*4, 'consistent'),
+    ('0.43', ['0.10']*4, [False]*4, 'complete_mismatch'),
+    ('0.10', ['0.10']*4, [False]*4, 'complete_mismatch'),
+    ('0.20', ['0.00']*4, [False]*4, 'complete_mismatch'),
+    ('0.40', ['0.10','0.10','','0.10'], [True,True,False,True], 'incomplete'),
+    ('0.20', ['0.10','0.10','','0.10'], [False]*4, 'partial_exceeds_daily'),
+    ('0.28', ['0.10','0.10','','0.10'], [True,True,False,True], 'incomplete'),
+    ('0.00', ['']*4, [False]*4, 'incomplete'),
+    ('', ['0.10','0.10','-999',''], [True,True,False,False], 'missing_daily_reference'),
+])
+def test_six_hour_consistency_policy_preserves_source(daily, values, eligible, status):
+    raw = ('\n'.join(CSV.decode().splitlines()[:4])+'\nTEST,'+','.join([daily,*values])+'\n').encode()
+    outputs = parse_precip(raw, '2026-12-01', NOW, 'source')
+    six = outputs['precip6hr']
+    day = outputs['precip24hr'].iloc[0]
+    assert six.source_value.tolist() == values
+    assert day.source_value == daily
+    assert six.verification_eligible.tolist() == eligible
+    assert six.precip_consistency_status.eq(status).all()
+    assert six.consistency_tolerance.eq(.025).all()
+    assert six.six_hour_valid_count.eq(sum(v not in ('', '-999') for v in values)).all()
+    for row in six.itertuples():
+        if row.verification_eligible:
+            assert row.verification_precip_total == row.precip_total
+        else:
+            assert pd.isna(row.verification_precip_total)
+    if daily:
+        assert day.verification_eligible and day.verification_precip_total == float(daily)
+    else:
+        assert not day.verification_eligible and pd.isna(day.verification_precip_total)
 
 
 @pytest.mark.parametrize('value', ['T', '-999', 'nan', 'inf'])
@@ -89,6 +129,8 @@ def test_month_partitioning_repeat_runs_and_removed_gauges(tmp_path, memory):
     frame = read('precip24hr/2026_12_archive.parquet')
     assert len(frame) == 1 and frame.precip_total.iloc[0] == .55
     assert frame.precip_units.eq('in').all()
+    assert frame.verification_eligible.all()  # A daily value survives a 6h disagreement.
+    assert not read('precip6hr/2026_12_archive.parquet').verification_eligible.any()
     assert not frame.duplicated(['stid','window_start','window_end']).any()
     raw_paths = archive.fs.glob(archive.path('raw/precip/20261201/*.csv'))
     assert len(raw_paths) == 2  # Both source revisions survive.
