@@ -28,8 +28,8 @@ def main(argv=None):
     parser.add_argument('--end', help='Last UTC file endpoint, exclusive')
     parser.add_argument('--local', action='store_true')
     parser.add_argument('--archive-root', help='Dedicated APRFC root; defaults to model/aprfc or the APRFC S3 prefix')
-    parser.add_argument('--precip-units', choices=['unknown', 'in', 'mm'], default='unknown',
-                        help='Source units, without conversion; unknown until confirmed with APRFC')
+    parser.add_argument('--precip-units', choices=['unknown', 'in', 'mm'], default='in',
+                        help='Source unit label, without conversion; APRFC reports inches (default: in)')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--skip-status', action='store_true', help='Only archive precipitation')
     modes.add_argument('--status-only', action='store_true', help='Snapshot the current status page/feed only')
