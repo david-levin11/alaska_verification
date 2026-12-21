@@ -30,15 +30,34 @@ def read_ndfd_minrh_windows(path):
     parameter table defines discipline/category/number 0/1/198 as MinRH (%).
     Never assume an unknown variable is MinRH without inspecting its messages.
     Use the shared native-decoder lock, including this metadata-only GRIB read.
+    Read through cfgrib's ecCodes bindings rather than opening the file with
+    pygrib, which can load a separate native ecCodes library in the same process.
     """
     import math
     import pandas as pd
-    import pygrib
+    import eccodes
     from datetime import datetime
     windows = []
     with _DECODE_LOCK:
-        with pygrib.open(str(path)) as messages:
-            for message in messages:
+        with open(path, 'rb') as stream:
+            while True:
+                handle = eccodes.codes_grib_new_from_file(stream)
+                if handle is None:
+                    break
+                try:
+                    # Request numeric types explicitly: ecCodes can otherwise
+                    # return stepUnits as the string 'h' rather than code 1.
+                    message = {key: eccodes.codes_get_long(handle, key) for key in (
+                        'discipline', 'parameterCategory', 'parameterNumber',
+                        'typeOfStatisticalProcessing', 'stepUnits',
+                        'indicatorOfUnitForTimeRange', 'dataDate', 'dataTime',
+                        *(prefix+'OfEndOfOverallTimeInterval' for prefix in
+                          ('year', 'month', 'day', 'hour', 'minute', 'second')))}
+                    message.update({key: eccodes.codes_get_double(handle, key)
+                        for key in ('startStep', 'endStep', 'lengthOfTimeRange')})
+                finally:
+                    # Release even when a required key is missing or invalid.
+                    eccodes.codes_release(handle)
                 codes = tuple(int(message[k]) for k in
                     ('discipline', 'parameterCategory', 'parameterNumber'))
                 if codes != (0, 1, 198) or int(message['typeOfStatisticalProcessing']) != 3:
