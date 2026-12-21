@@ -25,6 +25,9 @@
 #   RUN_OBS_EXP=1 RUN_OBS_12HR=1                    # both follow RUN_OBS (default 1)
 #   OBS_EXP_LOOKBACK_DAYS=7                         # retry completed recent windows
 #   RUN_URMA_EXTREMA=1                             # derive completed temperature windows
+#   RUN_APRFC=1 RUN_APRFC_STATUS=1                 # Alaska only; follows RUN_OBS by default
+#   APRFC_ARCHIVE_ROOT=/path/model/aprfc            # optional dedicated local/S3 root
+#   APRFC_PRECIP_UNITS=unknown                     # set to in/mm after source confirmation
 
 set -Eeuo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -68,12 +71,14 @@ esac
 RUN_NDFD_EXP="${RUN_NDFD_EXP:-0}"
 RUN_OBS_EXP="${RUN_OBS_EXP:-${RUN_OBS:-1}}"
 RUN_OBS_12HR="${RUN_OBS_12HR:-${RUN_OBS:-1}}"
+RUN_APRFC="${RUN_APRFC:-${RUN_OBS:-1}}"
+RUN_APRFC_STATUS="${RUN_APRFC_STATUS:-${RUN_APRFC}}"
 NDFD_EXP_ARCHIVE_ROOT="${NDFD_EXP_ARCHIVE_ROOT:-${REGION_PREFIX}model}"
 NDFD_EXP_REPLACE_CONFLICTS="${NDFD_EXP_REPLACE_CONFLICTS:-0}"
 NDFD_EXP_RECURSIVE="${NDFD_EXP_RECURSIVE:-0}"
 OBS_EXP_REPLACE_CONFLICTS="${OBS_EXP_REPLACE_CONFLICTS:-1}"
 OBS_EXP_LOOKBACK_DAYS="${OBS_EXP_LOOKBACK_DAYS:-7}"
-for flag in RUN_NDFD_EXP RUN_OBS_EXP RUN_OBS_12HR NDFD_EXP_REPLACE_CONFLICTS NDFD_EXP_RECURSIVE OBS_EXP_REPLACE_CONFLICTS; do
+for flag in RUN_NDFD_EXP RUN_OBS_EXP RUN_OBS_12HR RUN_APRFC RUN_APRFC_STATUS NDFD_EXP_REPLACE_CONFLICTS NDFD_EXP_RECURSIVE OBS_EXP_REPLACE_CONFLICTS; do
   [[ "${!flag}" =~ ^[01]$ ]] || { echo "$flag must be 0 or 1" >&2; exit 2; }
 done
 if [[ "$RUN_NDFD_EXP" == 1 ]]; then
@@ -411,6 +416,28 @@ run_experimental_command() {
     RC=1
   fi
 }
+
+# The daily target date is yesterday UTC. APRFC's file for that date covers
+# (BASE_DATE-1) 12Z through BASE_DATE 12Z, allowing an extra day for QC.
+# Status is a separate job so a missing precipitation CSV cannot prevent it.
+if [[ "$REGION" == alaska ]]; then
+  aprfc_options=("${STORAGE_ARGS[@]}")
+  [[ -z "${APRFC_ARCHIVE_ROOT:-}" ]] || aprfc_options+=(--archive-root "$APRFC_ARCHIVE_ROOT")
+  if [[ "$RUN_APRFC" == 1 ]]; then
+    aprfc_cmd=(python run_aprfc_archiver.py "${aprfc_options[@]}" --skip-status
+               --precip-units "${APRFC_PRECIP_UNITS:-unknown}")
+    if [[ -n "${GLOBAL_START:-}" ]]; then
+      aprfc_cmd+=(--start "$GLOBAL_START" --end "$GLOBAL_END")
+    else
+      aprfc_cmd+=(--date "$BASE_DATE")
+    fi
+    run_experimental_command "APRFC precipitation" "${aprfc_cmd[@]}"
+  fi
+  if [[ "$RUN_APRFC_STATUS" == 1 ]]; then
+    run_experimental_command "APRFC current gauge-status snapshot" \
+      python run_aprfc_archiver.py "${aprfc_options[@]}" --status-only
+  fi
+fi
 
 if [[ "$RUN_NDFD_EXP" == 1 ]]; then
   exp_cmd=( python import_ndfd_experimental.py "${REGION_ARGS[@]}"
