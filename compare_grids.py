@@ -69,21 +69,26 @@ def array(v, dims, key=Ellipsis, axis=None):
     return data
 
 
-def select(ds, name, index, target=None):
+def select(ds, name, index, target=None, match='exact'):
     v = ds.variables[name]
     axis, pairs = periods(ds, name)
-    if index is None and target is not None:
-        if target not in pairs:
-            raise ValueError(f"No matching B window for {window(target)}. Check --list.")
-        index = pairs.index(target)
+    if target is not None:
+        matches = [i for i, p in enumerate(pairs)
+                   if (p[0] == target[0] if match == "start" else p == target)]
+        if not matches:
+            raise ValueError(f"No {match} match in B for {window(target)}. Check --list.")
+        if index is None:
+            if len(matches) != 1:
+                raise ValueError(f"Multiple matching B grids {matches}. Specify --index-b.")
+            index = matches[0]
+        elif index not in matches:
+            raise ValueError(f"B index {index} fails --match {match}. Matching indices: {matches}")
     if index is None:
         if len(pairs) != 1:
             raise ValueError("Select an A grid with --index. See --list.")
         index = 0
     if not 0 <= index < len(pairs):
         raise ValueError(f"{name} index {index} outside 0..{len(pairs)-1}")
-    if target is not None and pairs[index] != target:
-        raise ValueError("Different validity periods. Check --list.")
     key = [slice(None)] * 3
     key[axis] = index
     unit = str(v.units).strip()
@@ -93,7 +98,7 @@ def select(ds, name, index, target=None):
     return array(v, ds["latitude"].dimensions, tuple(key), axis), pairs[index], unit
 
 
-def plot_grids(a, b, lat, lon, delta, d, args, pair, unit):
+def plot_grids(a, b, lat, lon, delta, d, args, pair, pair_b, unit):
     """Render native grid cells without interpolation or online map data."""
     try:
         from matplotlib.figure import Figure
@@ -109,7 +114,11 @@ def plot_grids(a, b, lat, lon, delta, d, args, pair, unit):
     names = args.var if not args.var_b else f"{args.var} / {args.var_b}"
     fig.text(.055, .95, f"{names}   |   Forecast comparison ({unit})",
              fontsize=19, weight="bold", color=ink)
-    fig.text(.055, .915, window(pair).replace("T", " "), color=ink, fontsize=12)
+    if pair == pair_b:
+        fig.text(.055, .915, window(pair).replace("T", " "), color=ink, fontsize=12)
+    else:
+        fig.text(.055, .915, "A   " + window(pair), color=ink, fontsize=11)
+        fig.text(.535, .915, "B   " + window(pair_b), color=ink, fontsize=11)
     lo = min(np.nanmin(a), np.nanmin(b))
     hi = max(np.nanmax(a), np.nanmax(b))
     if hi == lo:
@@ -164,7 +173,7 @@ def plot_grids(a, b, lat, lon, delta, d, args, pair, unit):
     print(f"Saved {args.plot}")
 
 
-def compare(a, b, lat, lon, args, pair, unit):
+def compare(a, b, lat, lon, args, pair, pair_b, unit):
     va, vb = np.isfinite(a), np.isfinite(b)
     valid = va & vb
     n = int(valid.sum())
@@ -185,7 +194,7 @@ def compare(a, b, lat, lon, args, pair, unit):
         print(f"Largest absolute difference at {lat[idx]:.7f}, {lon[idx]:.7f} "
               f"A={a[idx]} B={b[idx]} A-B={delta[idx]}")
     if args.plot:
-        plot_grids(a, b, lat, lon, delta, d, args, pair, unit)
+        plot_grids(a, b, lat, lon, delta, d, args, pair, pair_b, unit)
     if args.csv:
         with open(args.csv, "x", newline="") as out:
             writer = csv.writer(out)
@@ -207,7 +216,9 @@ def main(argv=None):
     p.add_argument("--var", help="variable in A and by default B")
     p.add_argument("--var-b", help="override the variable name in B")
     p.add_argument("--index", type=int, help="zero-based grid index in A")
-    p.add_argument("--index-b", type=int, help="explicit B index, must match the A window")
+    p.add_argument("--index-b", type=int, help="explicit B index, must satisfy --match")
+    p.add_argument("--match", choices=["exact", "start"], default="exact",
+                   help="match both UTC endpoints (default) or only the start, without averaging")
     p.add_argument("--atol", type=float, default=0, help="absolute tolerance for exit status only")
     p.add_argument("--csv", help="new CSV of all exact differences and missing-mask changes")
     p.add_argument("--plot", help="save a new four-panel PNG (requires matplotlib)")
@@ -252,10 +263,12 @@ def main(argv=None):
                     raise ValueError(f"Invalid or unequal {k} grids. No regridding performed.")
                 coords.append(x)
             a, pair, unit = select(left, args.var, args.index)
-            b, _, other = select(right, args.var_b or args.var, args.index_b, pair)
+            b, pair_b, other = select(right, args.var_b or args.var, args.index_b, pair, args.match)
+            if pair != pair_b:
+                print("Warning: only start times match. Comparing raw grids without time averaging.")
             if unit.lower() != other.lower():
                 raise ValueError(f"Different units: {unit} and {other}")
-            return compare(a, b, *coords, args, pair, unit)
+            return compare(a, b, *coords, args, pair, pair_b, unit)
     except (OSError, RuntimeError, ValueError, KeyError, IndexError, AttributeError, OverflowError) as exc:
         p.error(str(exc))
 
