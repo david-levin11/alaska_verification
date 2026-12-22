@@ -2,7 +2,7 @@
 
 python compare_grids.py exp.nc nbm.nc.gz --list
 python compare_grids.py exp.nc nbm.nc.gz --var T_SFC --index 5
-python compare_grids.py exp.nc nbm.nc.gz --var MaxT_SFC --index 1 --csv changes.csv
+python compare_grids.py exp.nc nbm.nc.gz --var MaxT_SFC --index 1 --plot comparison.png
 
 Indices are zero-based. B defaults to the same variable and exact UTC window
 as A. Exit codes: 0 match/list, 1 differences, 2 invalid or incomparable.
@@ -93,7 +93,78 @@ def select(ds, name, index, target=None):
     return array(v, ds["latitude"].dimensions, tuple(key), axis), pairs[index], unit
 
 
-def compare(a, b, lat, lon, args):
+def plot_grids(a, b, lat, lon, delta, d, args, pair, unit):
+    """Render native grid cells without interpolation or online map data."""
+    try:
+        from matplotlib.figure import Figure
+        from matplotlib.ticker import PercentFormatter
+    except ImportError as exc:
+        raise ValueError("Install Matplotlib with python -m pip install matplotlib") from exc
+
+    fig = Figure(figsize=(14, 11), facecolor="#f4f7fa")
+    axes = fig.subplots(2, 2).ravel()
+    fig.subplots_adjust(left=.055, right=.935, top=.88, bottom=.085,
+                        wspace=.19, hspace=.39)
+    ink = "#16334b"
+    names = args.var if not args.var_b else f"{args.var} / {args.var_b}"
+    fig.text(.055, .95, f"{names}   |   Forecast comparison ({unit})",
+             fontsize=19, weight="bold", color=ink)
+    fig.text(.055, .915, window(pair).replace("T", " "), color=ink, fontsize=12)
+    lo = min(np.nanmin(a), np.nanmin(b))
+    hi = max(np.nanmax(a), np.nanmax(b))
+    if hi == lo:
+        lo, hi = lo - .5, hi + .5
+    span = np.abs(d).max() or 1.
+    limit = args.diff_limit or span
+    origin = "lower" if lat[-1].mean() >= lat[0].mean() else "upper"
+    panels = [(a, "A   " + args.label_a, "viridis", lo, hi),
+              (b, "B   " + args.label_b, "viridis", lo, hi),
+              (delta, "A − B   |   Signed difference", "RdBu_r", -limit, limit)]
+    for ax, (z, title, cmap, low, high) in zip(axes, panels):
+        ax.set_title(title, loc="left", color=ink, weight="bold", pad=9)
+        ax.set_facecolor("#b9c1cb")
+        im = ax.imshow(z, origin=origin, interpolation="nearest", cmap=cmap,
+                       vmin=low, vmax=high)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        # Unwrap across the date line to avoid a false contour over Alaska.
+        if min(z.shape) >= 20:
+            unwrapped = np.rad2deg(np.unwrap(np.deg2rad(lon), axis=1))
+            unwrapped = np.rad2deg(np.unwrap(np.deg2rad(unwrapped), axis=0))
+            for coord, step, fmt in [(lat, 5, lambda v: f"{v:g}°"),
+                                     (unwrapped, 15, lambda v: f"{(v+180)%360-180:g}°")]:
+                levels = np.arange((np.floor(coord.min()/step)+1)*step, coord.max(), step)
+                if len(levels):
+                    lines = ax.contour(coord, levels=levels, colors=ink, linewidths=.55, alpha=.52)
+                    ax.clabel(lines, fmt=fmt, fontsize=8)
+        extend = "both" if z is delta and span > limit else "neither"
+        fig.colorbar(im, ax=ax, pad=.025, fraction=.045, extend=extend).set_label(unit)
+
+    ax = axes[3]
+    ax.set_title("Distribution of paired differences", loc="left", weight="bold", color=ink, pad=9)
+    freq, edges = np.histogram(d, bins=61, range=(-span, span))
+    centers = (edges[1:] + edges[:-1]) / 2
+    colors = ["#2877ad"]*30 + ["#62778b"] + ["#ba493f"]*30
+    ax.bar(centers, freq / d.size, width=.95*np.diff(edges), color=colors)
+    ax.axvline(0, color=ink, lw=1, ls="--")
+    ax.set_xlim(-span, span)
+    ax.yaxis.set_major_formatter(PercentFormatter(1))
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", alpha=.25)
+    ax.set_xlabel(f"A − B ({unit})")
+    ax.set_ylabel("Share of paired cells")
+    ax.text(.03, .96, f"MD     {d.mean():+.3f}\nMAD   {np.abs(d).mean():.3f}\n"
+            f"RMSD  {np.sqrt(np.mean(d*d)):.3f}", transform=ax.transAxes,
+            va="top", color=ink, bbox=dict(facecolor="white", edgecolor="none", alpha=.9))
+    fig.text(.055, .018, f"{d.size:,} paired cells   •   {100*np.count_nonzero(d)/d.size:.3f}% unequal"
+             f"   •   {a.size-d.size:,} unpaired or missing   •   Gray map cells indicate missing data",
+             color=ink, fontsize=11)
+    with open(args.plot, "xb") as out:
+        fig.savefig(out, format="png", dpi=180, bbox_inches="tight", pad_inches=.25)
+    print(f"Saved {args.plot}")
+
+
+def compare(a, b, lat, lon, args, pair, unit):
     va, vb = np.isfinite(a), np.isfinite(b)
     valid = va & vb
     n = int(valid.sum())
@@ -107,12 +178,14 @@ def compare(a, b, lat, lon, args):
     mismatch = va ^ vb
     count = int(changed.sum())
     print(f"Unequal paired cells: {count:,}/{n:,} ({100*count/n:.6g}%)")
-    print(f"A - B: mean={d.mean():.10g}  MAE={np.abs(d).mean():.10g}  "
-          f"RMSE={np.sqrt(np.mean(d*d)):.10g}  min={d.min():.10g}  max={d.max():.10g}")
+    print(f"A - B: MD={d.mean():.10g}  MAD={np.abs(d).mean():.10g}  "
+          f"RMSD={np.sqrt(np.mean(d*d)):.10g}  min={d.min():.10g}  max={d.max():.10g}")
     if count:
         idx = np.unravel_index(np.nanargmax(np.abs(delta)), a.shape)
         print(f"Largest absolute difference at {lat[idx]:.7f}, {lon[idx]:.7f} "
               f"A={a[idx]} B={b[idx]} A-B={delta[idx]}")
+    if args.plot:
+        plot_grids(a, b, lat, lon, delta, d, args, pair, unit)
     if args.csv:
         with open(args.csv, "x", newline="") as out:
             writer = csv.writer(out)
@@ -137,7 +210,15 @@ def main(argv=None):
     p.add_argument("--index-b", type=int, help="explicit B index, must match the A window")
     p.add_argument("--atol", type=float, default=0, help="absolute tolerance for exit status only")
     p.add_argument("--csv", help="new CSV of all exact differences and missing-mask changes")
+    p.add_argument("--plot", help="save a new four-panel PNG (requires matplotlib)")
+    p.add_argument("--label-a", default="Forecast", help="title for the first grid")
+    p.add_argument("--label-b", default="Reference forecast", help="title for the second grid")
+    p.add_argument("--diff-limit", type=float, help="symmetric difference map limit in field units")
     args = p.parse_args(argv)
+    if args.diff_limit is not None and (not np.isfinite(args.diff_limit) or args.diff_limit <= 0):
+        p.error("--diff-limit must be positive and finite")
+    if args.plot and (args.list or not args.plot.lower().endswith(".png")):
+        p.error("Use --plot with a .png filename in comparison mode")
     if not args.list and (not args.file_b or not args.var):
         p.error("Supply two files and --var, or use --list")
     if not np.isfinite(args.atol) or args.atol < 0:
@@ -174,7 +255,7 @@ def main(argv=None):
             b, _, other = select(right, args.var_b or args.var, args.index_b, pair)
             if unit.lower() != other.lower():
                 raise ValueError(f"Different units: {unit} and {other}")
-            return compare(a, b, *coords, args)
+            return compare(a, b, *coords, args, pair, unit)
     except (OSError, RuntimeError, ValueError, KeyError, IndexError, AttributeError, OverflowError) as exc:
         p.error(str(exc))
 
