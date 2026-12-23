@@ -23,7 +23,7 @@ def process_range(start, end, *, archive_root=None, output_root=None,
                   elements=None, forecast_hours=None,
                   station_ids=None, thresholds=None, require_complete=True,
                   max_forecast_hours=None, aws_profile=None, value_column=None, threshold_config=None, region='alaska',
-                  recover=False, cases=None):
+                  recover=False, cases=None, report_partial=False):
     """Process [start,end) UTC cycles; cache each source month once per element.
 
     Monthly upserts preserve unrelated rows and make repeated cron runs safe.
@@ -126,6 +126,9 @@ def process_range(start, end, *, archive_root=None, output_root=None,
             cache={key:frame for key,frame in cache.items() if key[3]==month}
     if not written:
         raise ValueError('No statistics were written; check source archive paths, dates, and station coverage')
+    # Backfill checks the persisted coverage itself and reports all partial months.
+    if report_partial:
+        return written
     if unresolved:
         raise ValueError(f"{unresolved} REFS cases missing members, {empty_cases} empty. Available results saved.")
     if empty_cases:

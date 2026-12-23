@@ -80,3 +80,17 @@ missing member or transient read failure. Isolated station gaps retain their
 normal completeness flags. Use the backfill utility to fetch historical
 source gaps outside the cron lookback. The daily script never starts a
 historical backfill automatically.
+
+## Reading backfill progress
+
+Each month shows the number processed and remaining, elapsed time and an
+estimate based on average time per processed month. Partial months and
+months with few gaps can make early estimates optimistic.
+
+With `--apply`, each daily source checkpoint prints the file path, existing
+rows, additions, changed existing rows and total rows. Extraction counts
+include rows already present. After the last checkpoint for a source month,
+backfill rereads the saved Parquet file and checks row count and requested
+grid coverage. REFS reports derived cases separately from source grids.
+Unresolved repairs produce a nonzero exit status. Complete source months
+skip downloads and writes. Without `--apply`, the summary counts gaps only.

@@ -3,6 +3,8 @@ Dry run by default. See BACKFILL.md before using --apply.
 """
 import argparse
 import os
+import time
+from dataclasses import dataclass, field as default_field
 from contextlib import contextmanager
 from collections import defaultdict
 from pathlib import Path
@@ -20,6 +22,60 @@ from run_refs_processing import VALUES, process_range
 
 SOURCES = ("nbm", "nbmqmd", "hrrr", "rrfs", "rrfsens")
 ACCUM = {"precip6hr": "precip", "snow6hr": "snow"}
+
+
+def duration(seconds):
+    minutes, seconds = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def changed_rows(before, after, keys):
+    """Count actual changes on common keys, treating paired nulls as equal."""
+    if before.empty:
+        return 0
+    left, right = before.set_index(keys), after.set_index(keys)
+    if not left.index.is_unique or not right.index.is_unique:
+        raise ValueError("Cannot report row changes with duplicate keys")
+    if not left.index.isin(right.index).all():
+        raise ValueError("Archive update would lose existing keys")
+    right = right.reindex(left.index)
+    left, right = left.align(right, join="outer", axis=1)
+    same = left.eq(right).fillna(False) | (left.isna() & right.isna())
+    return int((~same.all(axis=1)).sum())
+
+
+@dataclass
+class Report:
+    # A lagged source grid may be visited by two adjacent REFS months.
+    gaps: set = default_field(default_factory=set)
+    remaining: set = default_field(default_factory=set)
+    refs_missing: int = 0
+    refs_left: int = 0
+    extracted: int = 0
+    added: int = 0
+    updated: int = 0
+
+    def saved(self, path, before, total, updated, derived=False):
+        if not derived:
+            self.added += total - before
+            self.updated += updated
+        print(f"Saved {path} | existing {before:,} | added {total-before:,} | "
+              f"updated {updated:,} | total {total:,}", flush=True)
+
+    def summary(self, args):
+        if args.apply:
+            print(f"Source rows | extracted {self.extracted:,} | added {self.added:,} | "
+                  f"updated {self.updated:,}")
+            print(f"Source grids | recovered {len(self.gaps-self.remaining):,} | "
+                  f"unresolved {len(self.remaining):,}")
+            if args.model == "refs":
+                print(f"REFS cases | recovered {self.refs_missing-self.refs_left:,} | "
+                      f"unresolved {self.refs_left:,}")
+        else:
+            print(f"Dry run | {len(self.gaps):,} unique source grids need repair")
+            if args.model == "refs":
+                print(f"REFS cases needing repair: {self.refs_missing:,}")
 
 
 def read(path, profile):
@@ -89,7 +145,7 @@ def merge_source(old, fresh, model, field):
     if model == "rrfsens":
         keys.append("member_id")
     if old.empty:
-        return rebuild_intervals(fresh, model, field)
+        return rebuild_intervals(fresh, model, field), 0
     old = normalize(old)
     runs = fresh.init_time.unique()
     mask = old.init_time.isin(runs)
@@ -116,7 +172,8 @@ def merge_source(old, fresh, model, field):
             joined = joined.set_index(keys)
             joined[col] = joined[col].fillna(before)
             joined = joined.reset_index()
-    return pd.concat([old[~mask], joined], ignore_index=True)
+    changed = changed_rows(old[mask], joined, keys)
+    return pd.concat([old[~mask], joined], ignore_index=True), changed
 
 
 def schedule(model, element, cycles, leads, members):
@@ -141,7 +198,6 @@ def repair(args, model, element, plan):
     cfg.MODEL, cfg.ELEMENT = model, element
     field = element.lower()
     arch = None
-    failures = 0
     by_month = defaultdict(dict)
     for key, url in plan.items():
         by_month[key[0].strftime("%Y_%m")][key] = url
@@ -150,6 +206,8 @@ def repair(args, model, element, plan):
         old = read(path, args.aws_profile)
         gaps = wanted.keys() - coverage(old, model, field, wanted)
         print(f"{path}: {len(gaps)}/{len(wanted)} grids missing or incomplete")
+        args.report.gaps.update((path, key) for key in gaps)
+        args.report.remaining.update((path, key) for key in gaps)
         days = defaultdict(lambda: defaultdict(list))
         for init, lead, member in sorted(gaps):
             days[init.normalize()][member].append(wanted[init, lead, member])
@@ -157,19 +215,43 @@ def repair(args, model, element, plan):
                 print(f"  {init:%Y-%m-%d %HZ} {member or 'control'} F{lead:03d}")
         if not args.apply:
             continue
-        for day, groups in sorted(days.items()):
+        if not days:
+            print("Already complete. No downloads or writes needed.")
+            continue
+        wrote = False
+        for number, (day, groups) in enumerate(sorted(days.items()), 1):
+            print(f"Repair day {number}/{len(days)} | {day:%Y-%m-%d} | {model} {field}", flush=True)
             if arch is None:
                 arch = ModelArchiver(cfg, start=day.strftime("%Y%m%d%H%M"), wxelement=element)
             fresh = arch.process_files(dict(groups) if model == "rrfsens" else groups[None])
+            args.report.extracted += len(fresh)
+            print(f"Extracted {len(fresh):,} station forecasts", flush=True)
             if not fresh.empty:
-                old = merge_source(old, fresh, model, field)
+                before = len(old)
+                old, changed = merge_source(old, fresh, model, field)
+                print(f"Writing {path}", flush=True)
                 write_parquet(old, path, args.aws_profile)
-        if days:
-            remaining = wanted.keys() - coverage(old, model, field, wanted)
+                args.report.saved(path, before, len(old), changed)
+                wrote = True
+        # Verify the actual monthly object once, even with multiple daily checkpoints.
+        if wrote:
+            expected_rows = len(old)
+            del old
+            saved = read(path, args.aws_profile)
+            if len(saved) != expected_rows:
+                raise IOError(f"Read-back failed for {path}: expected {expected_rows:,} rows, got {len(saved):,}")
+            remaining = wanted.keys() - coverage(saved, model, field, wanted)
+            del saved
+            print(f"Post-write validation | {len(wanted)-len(remaining)}/{len(wanted)} grids complete"
+                  f" | recovered {len(gaps-remaining)} | unresolved {len(remaining)}", flush=True)
+        else:
+            remaining = gaps
+            print("No rows saved. All requested repairs remain unresolved.")
+        args.report.remaining.difference_update((path, key) for key in gaps-remaining)
+        args.report.remaining.update((path, key) for key in remaining)
+        if remaining:
             for init, lead, member in sorted(remaining):
                 print(f"ERROR: {model} {field} {init:%Y-%m-%d %HZ} {member or 'control'} F{lead:03d}")
-            failures += len(remaining)
-    return failures
 
 
 def refs_dependencies(cases, field, region):
@@ -190,41 +272,63 @@ def refs_dependencies(cases, field, region):
     return plans
 
 
+def refs_gaps(frame, field, cycles, requested):
+    missing = set(requested)
+    if frame.empty:
+        return missing, frame
+    init = pd.to_datetime(frame.ensemble_init_time, utc=True).dt.tz_localize(None)
+    selected = frame.loc[init.isin(cycles)].copy()
+    selected["ensemble_init_time"] = init[init.isin(cycles)].to_numpy()
+    selected["valid_time"] = pd.to_datetime(selected.valid_time, utc=True)
+    sizes = selected.groupby("ensemble_init_time").station_id.nunique()
+    for key, group in selected.groupby(["ensemble_init_time", "ensemble_forecast_hour"]):
+        if key not in requested:
+            continue
+        endpoint = key[0].tz_localize("UTC") + pd.Timedelta(hours=int(key[1]))
+        good = group[group.valid_time.eq(endpoint) & group.complete.eq(True)]
+        counts = good.groupby("value_column").station_id.nunique()
+        if all(counts.get(col, 0) == sizes[key[0]] for col in VALUES[field]):
+            missing.discard(key)
+    return missing, selected
+
+
 def repair_refs(args, field, cycles):
     leads = args.leads or range(3, 61, 3)
     cases = {(t, h) for t in cycles for h in leads if field not in ACCUM or h >= 6}
     if not cases:
         raise ValueError("No eligible REFS leads")
-    for month in sorted({t.strftime("%Y_%m") for t in cycles}):
-        old = read(f"{args.output_root}/{field}/{month}_archive.parquet", args.aws_profile)
-        if old.empty:
-            continue
-        old["ensemble_init_time"] = pd.to_datetime(old.ensemble_init_time, utc=True).dt.tz_localize(None)
-        old = old[old.ensemble_init_time.isin(cycles)]
-        sizes = old.groupby("ensemble_init_time").station_id.nunique()
-        for key, group in old.groupby(["ensemble_init_time", "ensemble_forecast_hour"]):
-            if key not in cases:
-                continue
-            valid = pd.to_datetime(group.valid_time, utc=True).dt.tz_localize(None)
-            group = group[valid.eq(key[0]+pd.Timedelta(hours=int(key[1]))) & group.complete.eq(True)]
-            counts = group.groupby("value_column").station_id.nunique()
-            if all(counts.get(col, 0) == sizes[key[0]] for col in VALUES[field]):
-                cases.discard(key)
+    # run() passes only the selected ensemble month, even across lag boundaries.
+    path = f"{args.output_root}/{field}/{min(cycles):%Y_%m}_archive.parquet"
+    old = read(path, args.aws_profile)
+    before = len(old)
+    requested = set(cases)
+    cases, previous = refs_gaps(old, field, cycles, requested)
+    del old
+    args.report.refs_missing += len(cases)
+    args.report.refs_left += len(cases)
     print(f"REFS {field}: {len(cases)} missing or incomplete cases")
     if not cases:
         return 0
     element = "Wind" if field == "wind" else field
-    failures = 0
     for model, required in refs_dependencies(cases, field, args.region).items():
         plan = schedule(model, element, {k[0] for k in required}, None, None)
-        failures += repair(args, model, element, {k: plan[k] for k in required})
+        repair(args, model, element, {k: plan[k] for k in required})
     if args.apply:
+        print(f"Processing {len(cases):,} REFS cases for {path}", flush=True)
         process_range(min(cycles), max(cycles)+pd.Timedelta(hours=6),
                       archive_root=args.archive_root, output_root=args.output_root, elements=[field],
                       cases={(t.tz_localize("UTC"), h) for t, h in cases}, recover=True,
                       threshold_config=args.threshold_config, aws_profile=args.aws_profile,
-                      region=args.region, require_complete=not args.allow_incomplete)
-    return failures
+                      region=args.region, require_complete=not args.allow_incomplete,
+                      report_partial=True)
+        saved = read(path, args.aws_profile)
+        left, current = refs_gaps(saved, field, cycles, requested)
+        changed = changed_rows(previous, current, ["station_id", "ensemble_init_time",
+                                                   "valid_time", "value_column"])
+        args.report.saved(path, before, len(saved), changed, derived=True)
+        args.report.refs_left += len(left)-len(cases)
+        print(f"REFS post-write validation | {len(requested)-len(left)}/{len(requested)} cases complete"
+              f" | recovered {len(cases-left)} | unresolved {len(left)}")
 
 
 def main(argv=None):
@@ -298,12 +402,16 @@ def writer_lock(args):
 
 def run(args, start, end, hours, element):
     model, field = args.model, args.element
-    failures = 0
-    for month in pd.period_range(start, end, freq="M"):
+    args.report = Report()
+    started = time.monotonic()
+    months = pd.period_range(start, end, freq="M")
+    for number, month in enumerate(months, 1):
+        month_start = time.monotonic()
+        print(f"Month {number}/{len(months)} | {month} | {model} {field}", flush=True)
         days = pd.date_range(max(start, month.start_time), min(end, month.end_time.normalize()))
         cycles = {d+pd.Timedelta(hours=h) for d in days for h in (args.cycles or hours)}
         if model == "refs":
-            failures += repair_refs(args, field, cycles)
+            repair_refs(args, field, cycles)
         else:
             leads = set(args.leads or [])
             if model in ("rrfs","rrfsens","hrrr") and field in ACCUM:
@@ -311,8 +419,17 @@ def run(args, start, end, hours, element):
             plan = schedule(model, element, cycles, leads, args.members)
             if not plan or (args.leads and set(args.leads) - {k[1] for k in plan}):
                 raise SystemExit("Requested lead is unavailable for selected cycles")
-            failures += repair(args, model, element, plan)
-    return 1 if failures else 0
+            repair(args, model, element, plan)
+        now = time.monotonic()
+        remaining = len(months)-number
+        eta = (now-started)*remaining/number
+        print(f"Processed {number}/{len(months)} months | {remaining} remaining | "
+              f"month {duration(now-month_start)} | elapsed {duration(now-started)} | "
+              f"estimated time left {duration(eta)}", flush=True)
+    args.report.summary(args)
+    status = int(bool(args.apply and (args.report.remaining or args.report.refs_left)))
+    print(f"Total elapsed {duration(time.monotonic()-started)}", flush=True)
+    return status
 
 
 if __name__ == "__main__":

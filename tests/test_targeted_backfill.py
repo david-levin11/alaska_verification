@@ -158,3 +158,41 @@ def test_exhaustion_keeps_other_members(archive,monkeypatch,capsys):
     data = pd.read_parquet(archive/"rrfsens/rh/2026_12_archive.parquet")
     assert set(data.member_id)=={"m001","m003","m004","m005"}
     assert "m002 F006" in capsys.readouterr().out
+
+
+def test_monthly_progress_and_updates(archive, monkeypatch, capsys):
+    monkeypatch.setattr(ModelArchiver, "_extract", lambda self, urls: fake(urls, "maxt", "nbm"))
+    args = ["--archive-root", str(archive), "--model", "nbm", "--element", "maxt",
+            "--start", "2026-11-30", "--end", "2026-12-01", "--cycles", "6", "--leads", "24", "48"]
+    assert bf.main(args) == 0
+    assert "4 unique source grids need repair" in capsys.readouterr().out
+    args.append("--apply")
+    assert bf.main(args) == 0
+    out = capsys.readouterr().out
+    assert "Processed 1/2 months | 1 remaining" in out and "estimated time left" in out
+    assert "Processed 2/2 months | 0 remaining" in out
+    assert "extracted 8 | added 8 | updated 0" in out
+    path = archive/"nbm/maxt/2026_12_archive.parquet"
+    data = pd.read_parquet(path).iloc[:3].copy()
+    data.loc[data.index[-1], "maxt"] = float("nan")
+    data.to_parquet(path, index=False)
+    assert bf.main(args) == 0
+    out = capsys.readouterr().out
+    assert "existing 3 | added 1 | updated 1 | total 4" in out
+    assert "Source grids | recovered 1 | unresolved 0" in out
+    assert bf.main(args) == 0
+    out = capsys.readouterr().out
+    assert "Already complete" in out and "Saved " not in out
+
+
+def test_validation_reads_persisted_data(archive, monkeypatch, capsys):
+    monkeypatch.setattr(ModelArchiver, "_extract", lambda self, urls: fake(urls, "maxt", "nbm"))
+    write = bf.write_parquet
+    monkeypatch.setattr(bf, "write_parquet",
+                        lambda df, path, profile: write(df.assign(maxt=float("nan")), path, profile))
+    args = ["--archive-root", str(archive), "--model", "nbm", "--element", "maxt",
+            "--start", "2026-12-20", "--cycles", "6", "--leads", "24", "--apply"]
+    assert bf.main(args) == 1
+    out = capsys.readouterr().out
+    assert "Post-write validation | 0/1 grids complete" in out
+    assert "Source grids | recovered 0 | unresolved 1" in out
