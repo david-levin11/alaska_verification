@@ -187,5 +187,20 @@ def test_nbm_deterministic_qmd_uses_zero_hour_window(tmp_path, region):
     commands = {r[r.index('--element')+1]: r for r in records if r[0] == 'run_model_archiver.py'}
     for element in ('precip6hr', 'precip24hr', 'maxt', 'mint'):
         assert commands[element][commands[element].index('--start')+1] == '202610120000'
-        assert commands[element][commands[element].index('--end')+1] == '202610130000'
+        assert commands[element][commands[element].index('--end')+1] == '202610121800'
     assert commands['Wind'][commands['Wind'].index('--start')+1] == '202610120100'
+    assert commands['Wind'][commands['Wind'].index('--end')+1] == '202610121900'
+
+
+
+def test_nbm_failure_logged_and_remaining_jobs_continue(tmp_path):
+    result, records, _, log = run_wrapper(tmp_path, MODELS='nbm nbmqmd', RUN_REFS='0',
+                                         FAIL_MODEL='nbm', FAIL_ELEMENT='snow24hr')
+    assert result.returncode == 1
+    assert 'FAILED: model=nbm element=snow24hr' in log
+    assert 'OK: model=nbm element=snow72hr' in log
+    qmd = [r for r in records if 'nbmqmd' in r]
+    assert len(qmd) == 7
+    for command in qmd:
+        assert command[command.index('--start')+1] == '202610120000'
+        assert command[command.index('--end')+1] == '202610121800'

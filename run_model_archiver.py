@@ -65,6 +65,7 @@ def run_monthly_archiving(start, end, model_name, element, use_local, region='al
         start=start.strftime("%Y%m%d%H%M"),
         wxelement=element,
     )
+    unresolved = 0
     current = start
     while current <= end:
         # Save each UTC day independently, retaining monthly output files.
@@ -81,6 +82,7 @@ def run_monthly_archiving(start, end, model_name, element, use_local, region='al
         else:
             try:
                 df = archiver.process_files(file_urls)
+                unresolved += getattr(archiver, "unresolved_leads", 0)
             except Exception:
                 print(f"ERROR: {model} {element} chunk {current} through {chunk_end} "
                       f"was not saved. Restart with --start {current:%Y%m%d%H%M}; "
@@ -116,6 +118,10 @@ def run_monthly_archiving(start, end, model_name, element, use_local, region='al
         # Keep cycle alignment across calendar month boundaries.
         cycle = pd.Timedelta(config.HERBIE_CYCLES[source])
         current = current + ((chunk_end - current) // cycle + 1) * cycle
+
+    if unresolved:
+        raise RuntimeError(f"{model} {element}: {unresolved} unresolved leads. "
+                           "Complete leads were retained. See the cycle and lead errors above.")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Model Archiver")
