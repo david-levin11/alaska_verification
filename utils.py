@@ -948,7 +948,8 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
     # Stage 1: Download all files in parallel
     local_files = []
     download_results = {}
-    temp_download_dir = tempfile.mkdtemp(prefix="model_downloads_")
+    os.makedirs(config.TMP, exist_ok=True)
+    temp_download_dir = tempfile.mkdtemp(prefix="model_downloads_", dir=config.TMP)
     print(f"📁 Using temp folder: {temp_download_dir}")
 
     def download_file(remote_url):
