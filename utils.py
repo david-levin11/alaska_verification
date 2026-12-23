@@ -519,7 +519,7 @@ def labels_for_day_accum(fcst_hour: int, interval=24):
 
 def get_model_file_list(start, end, fcst_hours, cycle, base_url, element, model="nbm", domain="ak", member_id=None):
     """
-    Plan operational NBM URLs. Other models retain their availability checks.
+    Plan operational NBM, HRRR and RRFS URLs. Other models retain their availability checks.
 
     Returns:
     - list[str] — HTTPS URLs to GRIB2 files
@@ -593,15 +593,7 @@ def get_model_file_list(start, end, fcst_hours, cycle, base_url, element, model=
                                      f"rrfs.t{init_hour}z.{member_id}.{rrfs_lev}nomads."
                                      f"{rrfs_res}.{fxx}.{domain}.grib2")
                 full_url = f"{base_url}/{relative_path}"
-                idx_url = full_url + ".idx"
-                try:
-                    r = requests.head(idx_url, timeout=20)
-                    if r.ok:
-                        file_urls.append(full_url)
-                    else:
-                        print(f"⚠️ Missing: {idx_url} — {r.status_code}")
-                except requests.exceptions.RequestException as e:
-                    print(f"⚠️ Error accessing {idx_url}: {e}")
+                file_urls.append(full_url)
         else:
             for fh in fcst_hours:
                 # Beyond F090, 24h QPF is only available at 00/12 UTC.
@@ -633,7 +625,7 @@ def get_model_file_list(start, end, fcst_hours, cycle, base_url, element, model=
                 full_url = f"{base_url}/{relative_path}"
                 # The recovery pass must see even unavailable files. The actual
                 # index GET replaces a redundant, failure-prone HEAD request.
-                if model in ("nbm", "nbmqmd"):
+                if model in ("nbm", "nbmqmd", "hrrr"):
                     file_urls.append(full_url)
                     continue
                 idx_url = full_url + ".idx"
@@ -1158,10 +1150,10 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
                         },
                         decode_timedelta=True
                     )
-                if recover and model == "nbm" and element == "Wind":
+                if recover and (model in ("rrfs", "hrrr") or element == "Wind"):
                     missing = set(rename_map).difference(ds.data_vars)
                     if missing:
-                        raise ValueError(f"Missing wind fields: {sorted(missing)}")
+                        raise ValueError(f"Missing forecast fields: {sorted(missing)}")
                 lats = ds.latitude.values
                 lons = ds.longitude.values  # wrap longitude
                 #print(f"We are looking at other lons...")

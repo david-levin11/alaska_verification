@@ -144,12 +144,12 @@ HERBIE_FORECASTS = {
             'Wind': list(range(3,168,3)),
             'Gust': list(range(3,168,3))
         },
-        # Keep f003 cumulative endpoints: f009 six-hour totals need f009 - f003.
+        # Alaska HRRR ends at F048. Retain F003 for the F009 difference.
 		'hrrr':{
-            'Wind': [3,6,9,12,15,18,21,24,27,30,33,36,39,42,45,48,51,54,57,60],
-            'rh': [3,6,9,12,15,18,21,24,27,30,33,36,39,42,45,48,51,54,57,60],
-            'precip6hr': [3,6,9,12,15,18,21,24,27,30,33,36,39,42,45,48,51,54,57,60],
-            'snow6hr': [3,6,9,12,15,18,21,24,27,30,33,36,39,42,45,48,51,54,57,60],
+            'Wind': list(range(3, 49, 3)),
+            'rh': list(range(3, 49, 3)),
+            'precip6hr': list(range(3, 49, 3)),
+            'snow6hr': list(range(3, 49, 3)),
         },
         'rrfs':{
             'Wind': list(range(3,85,3)),

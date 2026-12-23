@@ -1,6 +1,7 @@
 """Batch REFS statistics into monthly local/S3 archives, or inspect a single case."""
 import argparse
 import json
+import time
 from region_config import normalize_region, region_root, refs_limits
 import pandas as pd
 from ensemble_processing import assemble_refs, summarize_refs
@@ -21,7 +22,8 @@ def utc_time(value):
 def process_range(start, end, *, archive_root=None, output_root=None,
                   elements=None, forecast_hours=None,
                   station_ids=None, thresholds=None, require_complete=True,
-                  max_forecast_hours=None, aws_profile=None, value_column=None, threshold_config=None, region='alaska'):
+                  max_forecast_hours=None, aws_profile=None, value_column=None, threshold_config=None, region='alaska',
+                  recover=False, cases=None):
     """Process [start,end) UTC cycles; cache each source month once per element.
 
     Monthly upserts preserve unrelated rows and make repeated cron runs safe.
@@ -52,6 +54,7 @@ def process_range(start, end, *, archive_root=None, output_root=None,
         raise ValueError('No 00/06/12/18 UTC cycles in this interval')
     written=[]
     empty_cases=0
+    unresolved=0
     for element in elements:
         element=element.lower()
         if element not in VALUES:
@@ -63,27 +66,58 @@ def process_range(start, end, *, archive_root=None, output_root=None,
         # Flush per initialization month to bound summary memory on backfills.
         for month in sorted(set(cycles.strftime('%Y_%m'))):
             summaries=[]
-            for cycle in cycles[cycles.strftime('%Y_%m')==month]:
-                for lead in leads:
-                    if element in ('precip6hr','snow6hr') and lead<6:
-                        continue
-                    members=assemble_refs(archive_root,element,cycle,cycle+pd.Timedelta(hours=lead),
-                                          station_ids=station_ids,max_forecast_hours=limits,
-                                          source_cache=cache,aws_profile=aws_profile,region=region)
-                    if members.empty:
-                        print(f'WARNING: No stations found for {element} {cycle} f{lead:03d}')
-                        empty_cases+=1
-                        continue
+            pending = [(cycle, lead) for cycle in cycles[cycles.strftime('%Y_%m') == month]
+                       for lead in leads
+                       if not (element in ('precip6hr', 'snow6hr') and lead < 6)
+                       and (cases is None or (cycle, lead) in cases)]
+            # Reopen source months after a failed read or missing member. A source
+            # may arrive between attempts. Never substitute a different member.
+            delays = (0, 2, 4, 8) if recover else (0,)
+            for attempt, delay in enumerate(delays):
+                if not pending:
+                    break
+                if delay:
+                    print(f"WARNING: retrying {len(pending)} REFS {element} cases ({attempt}/3)")
+                    time.sleep(delay)
+                    cache.clear()
+                retry = []
+                for cycle, lead in pending:
+                    case = f"{element} {cycle} F{lead:03d}"
+                    try:
+                        members = assemble_refs(archive_root, element, cycle, cycle+pd.Timedelta(hours=lead),
+                                                station_ids=station_ids, max_forecast_hours=limits,
+                                                source_cache=cache, aws_profile=aws_profile, region=region)
+                    except (OSError, TimeoutError) as exc:
+                        if not recover:
+                            raise
+                        print(f"WARNING: REFS source read failed for {case}: {exc}")
+                        members = pd.DataFrame()
+                    missing = set()
+                    if recover and not members.empty:
+                        for column in columns:
+                            available = members.source_available & (members[column].notna()
+                                        if column in members else False)
+                            missing.update(set(members.ensemble_member_id) -
+                                           set(members.loc[available, 'ensemble_member_id']))
+                    if members.empty or missing:
+                        if attempt + 1 < len(delays):
+                            retry.append((cycle, lead))
+                            continue
+                        if members.empty:
+                            print(f"ERROR: No stations found for {case}")
+                            empty_cases += 1
+                            continue
+                        print(f"ERROR: unresolved REFS {case}: {sorted(missing)}")
+                        unresolved += 1
                     for column in columns:
-                        # A missing field is a missing value, never a zero.
                         if column not in members:
-                            members[column]=float('nan')
-                        summary=summarize_refs(members,column,thresholds=config[column]["thresholds"],
-                                               probability_operator=config[column]["operator"],
-                                               require_complete=require_complete)
-                        summary['statistics_config']=recipes[column]
+                            members[column] = float('nan')
+                        summary = summarize_refs(members, column, thresholds=config[column]["thresholds"],
+                                                 probability_operator=config[column]["operator"],
+                                                 require_complete=require_complete)
+                        summary['statistics_config'] = recipes[column]
                         summaries.append(summary)
-                print(f'Processed {element} cycle {cycle}')
+                pending = retry
             if summaries:
                 combined=pd.concat(summaries,ignore_index=True)
                 print(f'{element}: {int(combined.complete.sum()):,}/{len(combined):,} complete station/lead/variable rows')
@@ -92,6 +126,8 @@ def process_range(start, end, *, archive_root=None, output_root=None,
             cache={key:frame for key,frame in cache.items() if key[3]==month}
     if not written:
         raise ValueError('No statistics were written; check source archive paths, dates, and station coverage')
+    if unresolved:
+        raise ValueError(f"{unresolved} REFS cases missing members, {empty_cases} empty. Available results saved.")
     if empty_cases:
         raise ValueError(f'{empty_cases} cycle/lead cases had no source rows; available cases were saved. Re-archive missing sources and rerun.')
     return written
@@ -116,6 +152,7 @@ def main():
                         help='Strict > override for one --value-column; empty list disables probabilities')
     parser.add_argument('--threshold-config',default=str(DEFAULT_CONFIG),
                         help='Variable-specific JSON probability configuration')
+    parser.add_argument('--recover', action='store_true', help='Retry missing REFS member cases in batch mode')
     parser.add_argument('--allow-incomplete',action='store_true')
     parser.add_argument('--output',help='Single-case summary path (local/S3; replaced)')
     parser.add_argument('--members-output',help='Single-case member path (local/S3; replaced)')
@@ -162,7 +199,7 @@ def main():
         process_range(start,end,archive_root=args.archive_root,output_root=args.output_root,
                       elements=args.elements,forecast_hours=args.forecast_hours,
                       station_ids=args.stations,thresholds=args.thresholds,threshold_config=args.threshold_config,
-                      require_complete=not args.allow_incomplete,max_forecast_hours=limits,
+                      require_complete=not args.allow_incomplete,max_forecast_hours=limits,recover=args.recover,
                       aws_profile=args.aws_profile,value_column=args.value_column,region=args.region)
     except (ValueError,OSError,KeyError) as exc:
         parser.exit(1,f'REFS processing failed: {exc}\n')
