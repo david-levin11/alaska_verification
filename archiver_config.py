@@ -110,10 +110,10 @@ HERBIE_FORECASTS = {
 		'nbm':{
             # 01/07/13/19Z cycles: valid at 00/03/06/.../21Z through seven days.
             'Wind': list(range(2, 168, 3)),
-            'snow24hr': [29,35,41,47,53,59,65,71,83,89,95,101,107,113,119,125,131,137,143,149,155,161],
-            'snow48hr': [53,59,65,71,83,89,95,101,107,113,119,125,131,137,143,149,155,161],
-            'snow72hr': [83,89,95,101,107,113,119,125,131,137,143,149,155,161],
-            'snow6hr': [11,17,23,29,35,41,47,53,59,65,71,83,89,95,101,107,113,119,125,131,137,143,149,155,161],
+            'snow24hr': list(range(29, 168, 6)),
+            'snow48hr': list(range(53, 168, 6)),
+            'snow72hr': list(range(77, 168, 6)),
+            'snow6hr': list(range(11, 168, 6)),
             'maxt': [18, 30, 42, 54, 66, 78, 90, 102, 114, 126, 138, 150, 162, 174],
             'mint': [18, 30, 42, 54, 66, 78, 90, 102, 114, 126, 138, 150, 162, 174],
             'rh': list(range(3,168,3))
@@ -126,7 +126,8 @@ HERBIE_FORECASTS = {
             'Wind':list(range(5,169,3)),
         },
         'nbmqmd': {
-            'precip24hr': [24,30,36,48,60,72,84,96,108,120,132,144,156,168],
+            # Rolling 24h QPF every 6h through F090, then at 00/12 UTC.
+            'precip24hr': list(range(24, 169, 6)),
             'precip6hr': [6,12,18,24,30,36,42,48,54,60,66,72,78,84,90,96,102,108,114,120],
             'maxt': [18, 30, 42, 54, 66, 78, 90, 102, 114, 126, 138, 150, 162, 174],
             'mint': [18, 30, 42, 54, 66, 78, 90, 102, 114, 126, 138, 150, 162, 174],
@@ -180,7 +181,7 @@ PROBABILISTIC_ELEMENTS = {
     'urma': []
 }
 
-HERBIE_CYCLES = {"nbm": "6h","nbm_exp": "6h", "nbmqmd": "12h", "nbmqmd_exp": "12h", "hrrr": "6h", "rrfs": "6h", "urma": "3h", "gfs": "6h", "rtma_ak": "3h"}
+HERBIE_CYCLES = {"nbm": "6h","nbm_exp": "6h", "nbmqmd": "6h", "nbmqmd_exp": "12h", "hrrr": "6h", "rrfs": "6h", "urma": "3h", "gfs": "6h", "rtma_ak": "3h"}
 
 HERBIE_XARRAY_STRINGS = {'Wind': {'nbm': [':WIND:10 m above', ':WDIR:10 m above', ':GUST:10 m above'],
                                   'nbm_exp': [':WIND:10 m above', ':WDIR:10 m above', ':GUST:10 m above'],
@@ -675,8 +676,12 @@ S3_URLS["rrfsens"] = "s3://alaska-verification/rrfsens/"
 # These deterministic fields come from QMD, but retain NBM archive identity.
 from nbm_deterministic import ELEMENTS as NBM_DETERMINISTIC_QMD_ELEMENTS
 # QMD source lookup only: MinRH is not exposed as a percentile NBMQMD element.
-# Filter this union to the source cycle's 06Z endpoints when building URLs.
-HERBIE_FORECASTS['nbmqmd']['minrh'] = list(range(18, 175, 12))
+# Candidate leads across all four initializations. URL generation selects
+# the daily valid hour for each extremum before requesting indexes.
+QMD_END_HOURS = {'maxt': 6, 'mint': 18, 'minrh': 6}
+for _field in ('maxt', 'mint'):
+    HERBIE_FORECASTS['nbmqmd'][_field] = list(range(18, 175, 6))
+HERBIE_FORECASTS['nbmqmd']['minrh'] = list(range(12, 175, 6))
 HERBIE_XARRAY_STRINGS['minrh'] = {'nbmqmd': [':MINRH:2 m above ground:']}
 HERBIE_REQUIRED_PHRASES['minrh'] = {'nbmqmd': [':MINRH:2 m above ground:']}
 HERBIE_EXCLUDE_PHRASES['minrh'] = {}

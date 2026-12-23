@@ -25,7 +25,7 @@ def get_with_retry(url, *, attempts=5, **kwargs):
             if attempt == attempts:
                 raise RuntimeError(
                     f"Download failed after {attempts} attempts: {url} "
-                    f"({type(exc).__name__}); current chunk was not saved."
+                    f"({type(exc).__name__})."
                 ) from exc
             delay = 2 ** attempt
             print(f"WARNING: Download attempt {attempt}/{attempts} failed for {url} "

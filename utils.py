@@ -519,7 +519,7 @@ def labels_for_day_accum(fcst_hour: int, interval=24):
 
 def get_model_file_list(start, end, fcst_hours, cycle, base_url, element, model="nbm", domain="ak", member_id=None):
     """
-    Generate available NBM HTTPS URLs by checking if the index file (.idx) exists.
+    Plan operational NBM URLs. Other models retain their availability checks.
 
     Returns:
     - list[str] — HTTPS URLs to GRIB2 files
@@ -604,9 +604,16 @@ def get_model_file_list(start, end, fcst_hours, cycle, base_url, element, model=
                     print(f"⚠️ Error accessing {idx_url}: {e}")
         else:
             for fh in fcst_hours:
-                # Deterministic QMD MinRH is a daily 12-hour minimum ending
-                # at 06Z. Its leads differ between 00Z and 12Z source cycles.
-                if model == 'nbmqmd' and element == 'minrh' and (init.hour + fh) % 24 != 6:
+                # Beyond F090, 24h QPF is only available at 00/12 UTC.
+                if (model == 'nbmqmd' and element == 'precip24hr' and fh > 90
+                        and (init.hour + fh) % 12 != 0):
+                    continue
+                # Longer snow percentiles switch to 00/12 UTC after F083.
+                if (model == 'nbm' and element in ('snow24hr', 'snow48hr', 'snow72hr')
+                        and fh > 83 and (init.hour + fh) % 12 != 0):
+                    continue
+                if (model == 'nbmqmd' and element in config.QMD_END_HOURS
+                        and (init.hour + fh) % 24 != config.QMD_END_HOURS[element]):
                     continue
                 if model == 'nbm':
                     fxx = f"f{fh:03d}"
@@ -624,6 +631,11 @@ def get_model_file_list(start, end, fcst_hours, cycle, base_url, element, model=
                     fxx = f"f{fh:02d}"
                     relative_path = f"{designator}.{init_date}/{full_domain}/{designator}.t{init_hour}z.wrf{config.HERBIE_PRODUCTS[config.MODEL]}{fxx}.{domain}.grib2"
                 full_url = f"{base_url}/{relative_path}"
+                # The recovery pass must see even unavailable files. The actual
+                # index GET replaces a redundant, failure-prone HEAD request.
+                if model in ("nbm", "nbmqmd"):
+                    file_urls.append(full_url)
+                    continue
                 idx_url = full_url + ".idx"
 
                 try:
@@ -641,7 +653,7 @@ def get_model_file_list(start, end, fcst_hours, cycle, base_url, element, model=
 def download_subset(remote_url, local_filename, search_strings, model, element,
                     require_all_matches=True,
                     required_phrases=None,
-                    exclude_phrases=None):
+                    exclude_phrases=None, *, request_attempts=5):
     """
     Download a subset of a GRIB2 file based on .idx entries matching search_strings.
 
@@ -654,7 +666,7 @@ def download_subset(remote_url, local_filename, search_strings, model, element,
 
     # Download .idx file
     idx_url = remote_url + ".idx"
-    r = get_with_retry(idx_url, timeout=60)
+    r = get_with_retry(idx_url, timeout=60, attempts=request_attempts)
     try:
         if not r.ok:
             if r.status_code != 404:
@@ -896,7 +908,7 @@ def download_subset(remote_url, local_filename, search_strings, model, element,
     try:
         with open(partial_filename, 'wb') as f_out:
             for byteRange in matched_ranges:
-                r = get_with_retry(remote_url, headers={'Range': 'bytes=' + byteRange}, timeout=60)
+                r = get_with_retry(remote_url, headers={'Range': 'bytes=' + byteRange}, timeout=60, attempts=request_attempts)
                 try:
                     if r.status_code in (200, 206):
                         f_out.write(r.content)
@@ -935,7 +947,7 @@ def parse_date_and_time_from_url(remote_url, model):
         raise ValueError(f"Unsupported date/time header parsing for model: {model} with url parts {url_parts}")
 
 
-def extract_model_subset_parallel(file_urls, station_df, search_strings, element, model, config):
+def extract_model_subset_parallel(file_urls, station_df, search_strings, element, model, config, *, recover=False):
     from grid_utils import grid_coordinates, outside_hawaii_grid
     from nbm_deterministic import ELEMENTS, decode_field
     rename_map = config.HERBIE_RENAME_MAP[element][model]
@@ -948,10 +960,21 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
     print(f"📁 Using temp folder: {temp_download_dir}")
 
     def download_file(remote_url):
+        try:
+            return download_one(remote_url)
+        except Exception as exc:
+            if not recover:
+                raise
+            print(f"WARNING: download failed for {remote_url}: {exc}")
+            return remote_url, None
+
+    def download_one(remote_url):
         remote_file = os.path.basename(remote_url)
         date_tag, time_tag = parse_date_and_time_from_url(remote_url, model)
         #print(f"Date tag is: {date_tag} and time tag is {time_tag}")
         local_file = os.path.join(temp_download_dir, f"{date_tag}_{time_tag}_{remote_file}")  # or whatever your directory is
+        # One HTTP attempt per recovery pass, not five nested retries.
+        options = {"request_attempts": 1} if recover else {}
         if model == 'urma':
             result = download_subset(remote_url, local_file, search_strings,
                 model=model, element=element, require_all_matches=True)
@@ -961,6 +984,7 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
         elif model == 'nbmqmd':
             downloaded_file = download_subset(
                 remote_url=remote_url,
+                **options,
                 local_filename=local_file,
                 search_strings=search_strings,
                 model=model,
@@ -973,6 +997,7 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
         elif model == 'nbmqmd_exp':
             downloaded_file = download_subset(
                 remote_url=remote_url,
+                **options,
                 local_filename=local_file,
                 search_strings=search_strings,
                 model=model,
@@ -985,6 +1010,7 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
         else:          
             downloaded_file = download_subset(
                 remote_url=remote_url,
+                **options,
                 local_filename=local_file,
                 search_strings=search_strings,
                 model=model,
@@ -1008,7 +1034,7 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
                 raise
             if local_file:
                 downloaded_files.append(local_file)
-            print(f"✅ Downloaded {i}/{len(file_urls)} files.")
+                print(f"✅ Downloaded {len(downloaded_files)}/{len(file_urls)} files.")
 
     print(f"📂 {len(downloaded_files)} files downloaded. Now starting data extraction...")
 
@@ -1043,29 +1069,37 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
                 all_records.extend(frame.to_dict('records'))
     elif model == 'nbm' and element in ELEMENTS:
         for local_file in downloaded_files:
-            lead = parse_forecast_hour(local_file)
-            with pygrib.open(local_file) as messages:
-                fields = list(messages)
-                if len(fields) != 1:
-                    raise ValueError(f'Expected one deterministic {element} field in {local_file}')
-                message = fields[0]
-                reference, endpoint, values = decode_field(message, element, lead)
-                lats, lons = message.latlons()
-                lats, lons, grid_id = grid_coordinates(lats, lons)
-                values = values.reshape(lats.shape)
-                for _, row in station_df.iterrows():
-                    stid, lat, lon = row['stid'], row['latitude'], row['longitude']
-                    key = (grid_id, stid, lat, lon)
-                    if key not in station_index_cache:
-                        station_index_cache[key] = ll_to_index(lat, lon, lats, lons)
-                    iy, ix = station_index_cache[key]
-                    if getattr(config, 'REGION', 'alaska') == 'hawaii' and outside_hawaii_grid(lat, lon, lats, lons, iy, ix):
-                        continue
-                    all_records.append(dict(station_id=stid, init_time=reference,
-                        valid_time=endpoint, forecast_hour=lead, **{element: float(values[iy, ix])}))
+            mark = len(all_records)
+            try:
+                lead = parse_forecast_hour(local_file)
+                with pygrib.open(local_file) as messages:
+                    fields = list(messages)
+                    if len(fields) != 1:
+                        raise ValueError(f'Expected one deterministic {element} field in {local_file}')
+                    message = fields[0]
+                    reference, endpoint, values = decode_field(message, element, lead)
+                    lats, lons = message.latlons()
+                    lats, lons, grid_id = grid_coordinates(lats, lons)
+                    values = values.reshape(lats.shape)
+                    for _, row in station_df.iterrows():
+                        stid, lat, lon = row['stid'], row['latitude'], row['longitude']
+                        key = (grid_id, stid, lat, lon)
+                        if key not in station_index_cache:
+                            station_index_cache[key] = ll_to_index(lat, lon, lats, lons)
+                        iy, ix = station_index_cache[key]
+                        if getattr(config, 'REGION', 'alaska') == 'hawaii' and outside_hawaii_grid(lat, lon, lats, lons, iy, ix):
+                            continue
+                        all_records.append(dict(station_id=stid, init_time=reference,
+                            valid_time=endpoint, forecast_hour=lead, **{element: float(values[iy, ix])}))
+            except Exception as exc:
+                if not recover:
+                    raise
+                del all_records[mark:]
+                print(f"WARNING: failed to decode {local_file}: {exc}")
     elif model not in  ['nbmqmd', 'nbmqmd_exp'] and element not in config.PROBABILISTIC_ELEMENTS[model]:
         print(f"{element} not a probabilistic element for {model}")
         for i, local_file in enumerate(downloaded_files):
+            mark = len(all_records)
             print(f"Now processing {local_file}...")
             try:
                 if model == "nbm":
@@ -1124,6 +1158,10 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
                         },
                         decode_timedelta=True
                     )
+                if recover and model == "nbm" and element == "Wind":
+                    missing = set(rename_map).difference(ds.data_vars)
+                    if missing:
+                        raise ValueError(f"Missing wind fields: {sorted(missing)}")
                 lats = ds.latitude.values
                 lons = ds.longitude.values  # wrap longitude
                 #print(f"We are looking at other lons...")
@@ -1303,11 +1341,14 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
 
                             all_records.append(record)              
             except Exception as e:
+                if recover:
+                    del all_records[mark:]
                 print(f"❌ Failed to process {local_file}: {e}")
     # using pygrib to process nbmqmd files
     else:
         print(f"{element} is probabilistic for {model} so handling accordingly")
         for local_file in downloaded_files:
+            mark = len(all_records)
             print(f"Now processing {local_file}...")
 
             try:
@@ -1337,6 +1378,8 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
 
                     if valid_time is None:
                         raise ValueError(f"No percentile timestamps found in {local_file}")
+                    if recover and not {5, 10, 25, 50, 75, 90, 95}.issubset(grib_fields):
+                        raise ValueError(f"Incomplete percentile set in {local_file}")
 
                     lats, lons, grid_id = grid_coordinates(lats, lons)
                     # Process all stations
@@ -1391,6 +1434,8 @@ def extract_model_subset_parallel(file_urls, station_df, search_strings, element
                 gc.collect()
 
             except Exception as e:
+                if recover:
+                    del all_records[mark:]
                 print(f"❌ Failed to process {local_file}: {e}")
     # A Windows file lock during disposable-file cleanup must not prevent
     # successfully extracted forecasts from reaching the archive writer.

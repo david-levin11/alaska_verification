@@ -85,8 +85,8 @@ def test_minrh_qmd_cycles_select_only_daily_06z_windows(region,tmp_path,monkeypa
     monkeypatch.setattr(utils.requests,'head',lambda *a,**k:SimpleNamespace(ok=True))
     archiver=ModelArchiver(config,wxelement='minrh')
     urls=archiver.fetch_file_list(pd.Timestamp('2026-11-06'),pd.Timestamp('2026-11-06 12:00'))
-    assert len(urls)==14
-    for cycle,expected in [('00',list(range(30,175,24))),('12',list(range(18,163,24)))]:
+    assert len(urls)==21
+    for cycle,expected in [('00',list(range(30,175,24))),('06',list(range(24,169,24))),('12',list(range(18,163,24)))]:
         subset=[u for u in urls if f'/{cycle}/qmd/' in u]
         assert [utils.parse_forecast_hour(u) for u in subset]==expected
         assert all(u.endswith(f'.{config.HERBIE_DOMAIN}.grib2') for u in subset)
@@ -102,7 +102,7 @@ def test_daily_minrh_uses_qmd_midnight_window(region,tmp_path):
     assert result.returncode==0,result.stdout+result.stderr
     line=next(line for line in result.stdout.splitlines() if 'DRY_RUN:' in line and '--element minrh ' in line)
     assert '--model nbm' in line
-    assert '--start 202611060000 --end 202611070000' in line
+    assert '--start 202611060000 --end 202611061800' in line
 
 
 class Message(dict):
@@ -182,7 +182,7 @@ def test_source_routing_schedules_and_classification(region, tmp_path, monkeypat
     monkeypatch.setattr(utils.requests, 'head', lambda *a, **k: SimpleNamespace(ok=True))
     archiver=ModelArchiver(config, wxelement='precip24hr')
     urls=archiver.fetch_file_list(pd.Timestamp('2026-10-25'), pd.Timestamp('2026-10-25 12:00'))
-    assert len(urls) == 2 * len(config.HERBIE_FORECASTS['nbmqmd']['precip24hr'])
+    assert len(urls) == 19 + 18 + 19  # 00Z, 06Z, 12Z inclusive
     assert all('/qmd/blend.t' in u for u in urls)
     assert any('/00/qmd/' in u for u in urls) and any('/12/qmd/' in u for u in urls)
     assert all(u.endswith(f'.{config.HERBIE_DOMAIN}.grib2') for u in urls)

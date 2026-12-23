@@ -60,6 +60,7 @@ class Archiver(ABC):
             
         except Exception as e:
             print(f"❌ Failed to write to S3: {e}")
+            raise
 
 
     def write_local_output(self, df, local_path, dedup_columns=None):
@@ -92,6 +93,7 @@ class Archiver(ABC):
             
         except Exception as e:
             print(f"❌ Failed to write local file: {local_path} — {e}")
+            raise
 
     def append_to_parquet_s3(self, df_new, s3_path, unique_keys):
         try:

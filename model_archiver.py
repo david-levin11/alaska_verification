@@ -126,6 +126,17 @@ class ModelArchiver(Archiver):
         )
 
     def process_files(self, file_urls):
+        self.unresolved_leads = 0
+        if self.config.MODEL in ("nbm", "nbmqmd"):
+            from nbm_recovery import recover_leads
+            # Hawaii deliberately omits stations outside the grid.
+            stations = None if self.config.REGION == "hawaii" else set(self.station_df["stid"])
+            frame, self.unresolved_leads = recover_leads(
+                file_urls, self._extract, self.config.MODEL, self.wxelement, stations)
+            return frame
+        return self._extract(file_urls)
+
+    def _extract(self, file_urls):
         if self.config.MODEL == "rrfsens":
             frames = []
             for member, urls in file_urls.items():
@@ -149,6 +160,7 @@ class ModelArchiver(Archiver):
             element=self.wxelement,
             model=self.config.MODEL,
             config=self.config,
+            recover=self.config.MODEL in ("nbm", "nbmqmd"),
         )
 
 if __name__ == "__main__":

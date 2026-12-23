@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Wrapper to call the archiver per model/element on a daily UTC window.
 # Special hours:
-#   - nbm core / nbm_exp: START=YYYYmmdd0100, END=(YYYYmmdd+1)0100
-#   - nbm deterministic QMD elements: same 00Z date window as nbmqmd
+#   - nbm core: 01Z through 19Z inclusive
+#   - nbm deterministic QMD and nbmqmd: 00Z through 18Z inclusive
 #   - others:       START=YYYYmmdd0000, END=(YYYYmmdd+1)0000
 #
 # Usage:
@@ -211,7 +211,14 @@ for model in "${MODEL_LIST[@]}"; do
       START="${GLOBAL_START}"
       END="${GLOBAL_END}"
     else
-      if [[ "$model" == "nbm_exp" || ( "$model" == "nbm" && ! "$element" =~ ^(precip6hr|precip24hr|maxt|mint|minrh)$ ) ]]; then
+      # run_model_archiver includes both endpoints. Avoid requesting tomorrow.
+      if [[ "$model" == "nbm" && ! "$element" =~ ^(precip6hr|precip24hr|maxt|mint|minrh)$ ]]; then
+        START="$(date -u -d "${BASE_DATE} 01:00" +%Y%m%d%H)00"
+        END="$(date -u -d "${BASE_DATE} 19:00" +%Y%m%d%H)00"
+      elif [[ "$model" == "nbm" || "$model" == "nbmqmd" ]]; then
+        START="$(date -u -d "${BASE_DATE} 00:00" +%Y%m%d%H)00"
+        END="$(date -u -d "${BASE_DATE} 18:00" +%Y%m%d%H)00"
+      elif [[ "$model" == "nbm_exp" ]]; then
         START="$(date -u -d "${BASE_DATE} 01:00" +%Y%m%d%H)00"
         END="$(date -u -d "${BASE_DATE} +1 day 01:00" +%Y%m%d%H)00"
       else
