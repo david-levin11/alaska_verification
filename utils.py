@@ -604,6 +604,14 @@ def get_model_file_list(start, end, fcst_hours, cycle, base_url, element, model=
                     print(f"⚠️ Error accessing {idx_url}: {e}")
         else:
             for fh in fcst_hours:
+                # Preserve both early QPF leads, then roll the 24h window every 12h.
+                if (model == 'nbmqmd' and element == 'precip24hr' and fh > 30
+                        and (init.hour + fh) % 12 != 0):
+                    continue
+                # Longer snow percentiles switch to 00/12 UTC after F083.
+                if (model == 'nbm' and element in ('snow24hr', 'snow48hr', 'snow72hr')
+                        and fh > 83 and (init.hour + fh) % 12 != 0):
+                    continue
                 if (model == 'nbmqmd' and element in config.QMD_END_HOURS
                         and (init.hour + fh) % 24 != config.QMD_END_HOURS[element]):
                     continue
