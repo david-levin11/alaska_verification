@@ -45,7 +45,7 @@ def test_accumulation_leads_by_cycle(monkeypatch, model, field):
         hour = start.hour + 6*i
         actual = [int(url.split(".f")[-1][:3]) for url in urls if f"/{hour:02d}/" in url]
         if field == "precip24hr":
-            expected = [24, 30] + list(range(42 if i % 2 else 36, 169, 12))
+            expected = list(range(24, 91, 6)) + list(range(102 if i % 2 else 96, 169, 12))
         elif field == "snow6hr":
             expected = list(range(11, 168, 6))
         else:

@@ -126,7 +126,7 @@ HERBIE_FORECASTS = {
             'Wind':list(range(5,169,3)),
         },
         'nbmqmd': {
-            # Candidate leads for all cycles. Keep F024/F030, then end at 00/12 UTC.
+            # Rolling 24h QPF every 6h through F090, then at 00/12 UTC.
             'precip24hr': list(range(24, 169, 6)),
             'precip6hr': [6,12,18,24,30,36,42,48,54,60,66,72,78,84,90,96,102,108,114,120],
             'maxt': [18, 30, 42, 54, 66, 78, 90, 102, 114, 126, 138, 150, 162, 174],
