@@ -1,16 +1,19 @@
-"""Recover incomplete operational NBM leads within one UTC archive day."""
+"""Recover incomplete NBM, HRRR and RRFS leads within one UTC archive day."""
 import time
 from collections import defaultdict
-from pathlib import Path
+import re
 
 import pandas as pd
 
 
 def lead_key(url):
-    # .../blend.YYYYMMDD/HH/{core,qmd}/blend.tHHz.{core,qmd}.fNNN.ak.grib2
-    parts = Path(url).parts
-    init = pd.to_datetime(parts[-4].split(".")[-1] + parts[-3], format="%Y%m%d%H")
-    return init, int(parts[-1].split(".f")[-1][:3])
+    # Use the source date directory and filename cycle, including member paths.
+    match = re.search(r"/(?:blend|rrfsens|rrfs|hrrr)\.(\d{8})/.*?\.t(\d{2})z\.", url)
+    lead = re.search(r"(?:\.f|wrfsfcf)(\d{2,3})\.", url.rsplit("/", 1)[-1])
+    if not match or not lead:
+        raise ValueError(f"Unrecognized model URL: {url}")
+    init = pd.to_datetime("".join(match.groups()), format="%Y%m%d%H")
+    return init, int(lead[1])
 
 
 def describe(keys):
@@ -23,6 +26,8 @@ def describe(keys):
 def recover_leads(urls, extract, model, element, stations):
     """Keep complete leads once. Retry only missing or incomplete cycles/leads."""
     pending = {lead_key(url): url for url in urls}
+    if not pending:
+        return pd.DataFrame(), 0
     total = len(pending)
     frames = []
     label = f"{model} {element}"
@@ -48,7 +53,7 @@ def recover_leads(urls, extract, model, element, stations):
                 del pending[key]
         if not pending:
             break
-    print(f"NBM coverage: {label} {total-len(pending)}/{total} leads, {attempt} retry rounds")
+    print(f"Model coverage: {label} {total-len(pending)}/{total} leads, {attempt} retry rounds")
     if pending:
         print(f"ERROR: {label} unresolved after 3 retries: {describe(pending)}", flush=True)
     return (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()), len(pending)

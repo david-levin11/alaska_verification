@@ -22,7 +22,7 @@ def option(name):
 if args[0] == 'run_model_archiver.py':
     if (option('--model') == os.environ.get('FAIL_MODEL', '')
             and option('--element').lower() == os.environ.get('FAIL_ELEMENT', '').lower()):
-        sys.exit(1)
+        sys.exit(int(os.environ.get('FAIL_STATUS', '1')))
 if args[0] == 'run_refs_processing.py':
     if option('--elements') == os.environ.get('FAIL_REFS', ''):
         sys.exit(1)
@@ -204,3 +204,12 @@ def test_nbm_failure_logged_and_remaining_jobs_continue(tmp_path):
     for command in qmd:
         assert command[command.index('--start')+1] == '202610120000'
         assert command[command.index('--end')+1] == '202610121800'
+
+
+def test_partial_recovery_keeps_derived_jobs_and_fails_cron(tmp_path):
+    result, _, refs, log = run_wrapper(tmp_path, FAIL_MODEL="rrfsens", FAIL_ELEMENT="rh",
+                                       FAIL_STATUS="3", MODELS="rrfsens")
+    assert result.returncode == 1
+    assert derived_elements(refs) == ELEMENTS
+    assert all("--recover" in job for job in refs)
+    assert "FAILED: model=rrfsens element=rh" in log

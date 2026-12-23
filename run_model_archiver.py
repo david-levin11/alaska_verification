@@ -1,21 +1,18 @@
 import argparse
-import tempfile
 from model_archiver import ModelArchiver
 import archiver_config as config
 import pandas as pd
 from pathlib import Path
 from dateutil.relativedelta import relativedelta
-import shutil
 import os
 import sys
 
-# setting temp file dir
-os.makedirs(config.TMP, exist_ok=True)
-tempfile.tempdir = config.TMP
+class IncompleteArchive(RuntimeError):
+    """The writer succeeded, but some source leads could not be retrieved."""
+
 
 def run_monthly_archiving(start, end, model_name, element, use_local, region='alaska'):
     config.configure_region(region)
-    tempfile.tempdir = config.TMP
 
     # Normalize to match config keys
     model = model_name.lower()
@@ -112,15 +109,13 @@ def run_monthly_archiving(start, end, model_name, element, use_local, region='al
                         dedup_columns=dedup_columns,
                     )
 
-        shutil.rmtree(config.TMP, ignore_errors=True)
-        os.makedirs(config.TMP, exist_ok=True)
 
         # Keep cycle alignment across calendar month boundaries.
         cycle = pd.Timedelta(config.HERBIE_CYCLES[source])
         current = current + ((chunk_end - current) // cycle + 1) * cycle
 
     if unresolved:
-        raise RuntimeError(f"{model} {element}: {unresolved} unresolved leads. "
+        raise IncompleteArchive(f"{model} {element}: {unresolved} unresolved leads. "
                            "Complete leads were retained. See the cycle and lead errors above.")
 
 if __name__ == "__main__":
@@ -141,4 +136,8 @@ if __name__ == "__main__":
     end = pd.to_datetime(args.end)
     #print(args.element.title())
 
-    run_monthly_archiving(start, end, args.model, args.element, args.local, args.region)
+    try:
+        run_monthly_archiving(start, end, args.model, args.element, args.local, args.region)
+    except IncompleteArchive as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(3)

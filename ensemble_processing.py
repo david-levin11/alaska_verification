@@ -45,6 +45,14 @@ def add_interval_precip_from_total(df, *, total_col="precip_accum",
     return result
 
 
+def rebuild_intervals(frame, model, element):
+    """Recompute after combining retries or merging stored cumulative endpoints."""
+    if model in ("hrrr", "rrfs", "rrfsens") and element in ("precip6hr", "snow6hr"):
+        prefix = "precip" if element == "precip6hr" else "snow"
+        return add_interval_precip_from_total(frame, total_col=prefix+"_accum", out_col=prefix+"_6h")
+    return frame
+
+
 def _utc(value):
     return pd.to_datetime(value, utc=True)
 

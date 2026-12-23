@@ -4,6 +4,23 @@ import pandas as pd
 from pathlib import Path
 import archiver_config as config
 
+def plan_urls(config, element, start, end):
+    """Build the same inclusive schedule for downloads and offline audits."""
+    from nbm_deterministic import source_model
+    model = config.MODEL
+    source = source_model(model, element)
+
+    def urls(member=None):
+        return get_model_file_list(
+            start=start, end=end, fcst_hours=config.HERBIE_FORECASTS[model][element],
+            cycle=config.HERBIE_CYCLES[source], base_url=config.MODEL_URLS[source],
+            element=element, model="rrfs" if member else source,
+            domain=config.HERBIE_DOMAIN, member_id=member)
+    if model == "rrfsens":
+        return {member: urls(member) for member in config.RRFS_MEMBERS}
+    return urls()
+
+
 class ModelArchiver(Archiver):
     def __init__(self, config, start=None, wxelement=None):
         super().__init__(config)
@@ -103,64 +120,42 @@ class ModelArchiver(Archiver):
             print(f"  {stid}: {(station_ids == stid).any()}")
 
     def fetch_file_list(self, start, end):
-        from nbm_deterministic import source_model
-        source = source_model(self.config.MODEL, self.wxelement)
-        if self.config.MODEL == "rrfsens":
-            return {member: get_model_file_list(
-                start=start, end=end,
-                fcst_hours=self.config.HERBIE_FORECASTS["rrfsens"][self.wxelement],
-                cycle=self.config.HERBIE_CYCLES["rrfsens"],
-                base_url=self.config.MODEL_URLS["rrfsens"],
-                element=self.wxelement, model="rrfs",
-                domain=self.config.HERBIE_DOMAIN, member_id=member,
-            ) for member in self.config.RRFS_MEMBERS}
-        return get_model_file_list(
-            start=start,
-            end=end,
-            fcst_hours=self.config.HERBIE_FORECASTS[self.config.MODEL][self.wxelement],
-            cycle=self.config.HERBIE_CYCLES[source],
-            base_url=self.config.MODEL_URLS[source],
-            element=self.wxelement,
-            model=source,
-            domain=self.config.HERBIE_DOMAIN,
-        )
+        return plan_urls(self.config, self.wxelement, start, end)
 
     def process_files(self, file_urls):
+        from nbm_recovery import recover_leads
+        from ensemble_processing import rebuild_intervals
         self.unresolved_leads = 0
-        if self.config.MODEL in ("nbm", "nbmqmd"):
-            from nbm_recovery import recover_leads
-            # Hawaii deliberately omits stations outside the grid.
-            stations = None if self.config.REGION == "hawaii" else set(self.station_df["stid"])
-            frame, self.unresolved_leads = recover_leads(
-                file_urls, self._extract, self.config.MODEL, self.wxelement, stations)
-            return frame
-        return self._extract(file_urls)
+        model = self.config.MODEL
+        if model not in ("nbm", "nbmqmd", "hrrr", "rrfs", "rrfsens"):
+            return self._extract(file_urls)
+        # Separate queues prevent F006 for one perturbation satisfying another.
+        groups = file_urls if model == "rrfsens" else {None: file_urls}
+        stations = None if self.config.REGION == "hawaii" else set(self.station_df["stid"])
+        frames = []
+        for member, urls in groups.items():
+            if not urls:
+                continue
+            label = f"{model}/{member}" if member else model
+            frame, gaps = recover_leads(urls, self._extract, label, self.wxelement, stations)
+            self.unresolved_leads += gaps
+            if not frame.empty:
+                if member:
+                    frame["member_id"] = member
+                frames.append(frame)
+        if not frames:
+            return pd.DataFrame()
+        result = pd.concat(frames, ignore_index=True)
+        # Retry batches can contain just one endpoint of an interval.
+        return rebuild_intervals(result, model, self.wxelement)
 
     def _extract(self, file_urls):
-        if self.config.MODEL == "rrfsens":
-            frames = []
-            for member, urls in file_urls.items():
-                if not urls:
-                    continue
-                # Reuse deterministic RRFS extraction; difference within each member.
-                frame = extract_model_subset_parallel(
-                    file_urls=urls, station_df=self.station_df,
-                    search_strings=self.config.HERBIE_XARRAY_STRINGS[self.wxelement]["rrfs"],
-                    element=self.wxelement, model="rrfs", config=self.config,
-                )
-                if not frame.empty:
-                    frame["member_id"] = member
-                    frames.append(frame)
-            return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-        #print(self.config.HERBIE_XARRAY_STRINGS[self.config.ELEMENT])
+        model = "rrfs" if self.config.MODEL == "rrfsens" else self.config.MODEL
         return extract_model_subset_parallel(
-            file_urls=file_urls,
-            station_df=self.station_df,
-            search_strings=self.config.HERBIE_XARRAY_STRINGS[self.wxelement][self.config.MODEL],
-            element=self.wxelement,
-            model=self.config.MODEL,
-            config=self.config,
-            recover=self.config.MODEL in ("nbm", "nbmqmd"),
+            file_urls=file_urls, station_df=self.station_df,
+            search_strings=self.config.HERBIE_XARRAY_STRINGS[self.wxelement][model],
+            element=self.wxelement, model=model, config=self.config,
+            recover=model in ("nbm", "nbmqmd", "rrfs", "hrrr"),
         )
 
 if __name__ == "__main__":

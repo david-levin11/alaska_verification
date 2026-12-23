@@ -110,13 +110,16 @@ def test_archiver_extracts_members_separately(monkeypatch):
     calls = []
     def extract(**kwargs):
         calls.append(kwargs)
-        return pd.DataFrame({'station_id':['PAJN'],'precip_6h':[.1]})
+        return pd.DataFrame({'station_id':['PAJN'],'precip_accum':[.1], 'forecast_hour':[6],
+                             'init_time':[pd.Timestamp('2026-10-01')],
+                             'valid_time':[pd.Timestamp('2026-10-01 06:00')]})
     monkeypatch.setattr(model_archiver, 'extract_model_subset_parallel', extract)
     archiver = object.__new__(model_archiver.ModelArchiver)
-    archiver.config = SimpleNamespace(MODEL='rrfsens', HERBIE_XARRAY_STRINGS={'precip6hr':{'rrfs':['APCP']}})
+    archiver.config = SimpleNamespace(MODEL='rrfsens', REGION='alaska', HERBIE_XARRAY_STRINGS={'precip6hr':{'rrfs':['APCP']}})
     archiver.wxelement = 'precip6hr'
-    archiver.station_df = pd.DataFrame()
-    result = archiver.process_files({'m001':['url1'],'m002':['url2'],'m003':[]})
+    archiver.station_df = pd.DataFrame({'stid':['PAJN']})
+    result = archiver.process_files({m:[f'https://example.test/rrfsens.20261001/00/{m}/rrfs.t00z.{m}.2dfldnomads.3km.f006.ak.grib2']
+                                     for m in ('m001','m002')})
     assert list(result.member_id) == ['m001','m002']
     assert all(call['model']=='rrfs' for call in calls)
 

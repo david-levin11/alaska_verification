@@ -218,6 +218,9 @@ for model in "${MODEL_LIST[@]}"; do
       elif [[ "$model" == "nbm" || "$model" == "nbmqmd" ]]; then
         START="$(date -u -d "${BASE_DATE} 00:00" +%Y%m%d%H)00"
         END="$(date -u -d "${BASE_DATE} 18:00" +%Y%m%d%H)00"
+      elif [[ "$model" =~ ^(hrrr|rrfs|rrfsens)$ ]]; then
+        START="$(date -u -d "${BASE_DATE} 00:00" +%Y%m%d%H)00"
+        END="$(date -u -d "${BASE_DATE} 18:00" +%Y%m%d%H)00"
       elif [[ "$model" == "nbm_exp" ]]; then
         START="$(date -u -d "${BASE_DATE} 01:00" +%Y%m%d%H)00"
         END="$(date -u -d "${BASE_DATE} +1 day 01:00" +%Y%m%d%H)00"
@@ -250,10 +253,12 @@ for model in "${MODEL_LIST[@]}"; do
     if "${cmd[@]}" >>"$LOG_FILE" 2>&1; then
       log_info "OK: model=${model} element=${element} (START=${START} END=${END})" | tee -a "$LOG_FILE"
     else
+      source_status=$?
       log_error "FAILED: model=${model} element=${element} (START=${START} END=${END})" 2>&1 | tee -a "$LOG_FILE"
       RC=1
       if [[ "$model" == urma && "$element" == temp2m ]]; then URMA_TEMP_FAILED=1; fi
-      if [[ "$model" =~ ^(hrrr|rrfs|rrfsens)$ ]]; then
+      # Exit 3 means complete grids were saved. Still derive unaffected REFS cases.
+      if [[ "$source_status" != 3 && "$model" =~ ^(hrrr|rrfs|rrfsens)$ ]]; then
         source_element="${element,,}"
         REFS_FAILED_SOURCES["$source_element"]="${REFS_FAILED_SOURCES[$source_element]:-} $model"
       fi
@@ -297,7 +302,7 @@ if [[ "$RUN_REFS" == "1" ]]; then
       log_error "Skipping REFS element=$refs_element because source archiver(s) failed:${REFS_FAILED_SOURCES[$refs_element]}" 2>&1 | tee -a "$LOG_FILE"
       continue
     fi
-    refs_cmd=(python run_refs_processing.py "${REGION_ARGS[@]}"
+    refs_cmd=(python run_refs_processing.py "${REGION_ARGS[@]}" --recover
               --archive-root "$REFS_ARCHIVE_ROOT" --output-root "$REFS_OUTPUT_ROOT"
               --threshold-config "${REFS_THRESHOLD_CONFIG:-refs_thresholds.json}"
               --elements "$refs_element")
