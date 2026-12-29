@@ -253,3 +253,64 @@ def test_future_observation_windows_skip_without_requests(tmp_path,capsys):
         '--start','2099-01-01','--end','2099-01-02','--apply'])==0
     assert 'have not ended yet' in capsys.readouterr().out
     assert not list(tmp_path.glob('**/*.parquet'))
+
+
+@pytest.mark.parametrize('profile,model', [('experimental','obs_exp'), ('12hr','obs_12hr')])
+def test_observation_updates_and_retries_do_not_retain_backups(source,tmp_path,monkeypatch,profile,model):
+    import json
+    import archiver_config as config
+    import run_obs_forecast_windows as runner
+    from obs_archiver import ObsArchiver
+    archiver,_=source
+    monkeypatch.setattr(config,'API_KEY','TEST')
+    monkeypatch.setattr(ObsArchiver,'__init__',lambda self,cfg:self.__dict__.update(archiver.__dict__))
+    monkeypatch.setattr(ObsArchiver,'get_station_metadata',lambda self:['A'])
+    args=['--profile',profile,'--archive-root',str(tmp_path),'--start','2026-06-01',
+          '--end','2026-06-01 23:59','--elements','maxt','--apply']
+    target=tmp_path/model/'maxt/2026_06_archive.parquet'
+    manifests=tmp_path/model/'import_manifests'
+    assert runner.main(args)==0
+    assert len(pd.read_parquet(target))==1
+    assert not (tmp_path/model/'import_backups').exists()
+    # Extend the endpoint range: an existing monthly file is updated in place.
+    args[args.index('--end')+1]='2026-06-02 23:59'
+    assert runner.main(args)==0
+    assert len(pd.read_parquet(target))==2
+    before=target.read_bytes()
+    before_manifests=set(manifests.glob('*.json'))
+    assert runner.main(args)==0
+    assert target.read_bytes()==before
+    assert set(manifests.glob('*.json'))==before_manifests
+    # Corrected reports still require the existing replacement permission.
+    fetch=runner.fetch_windows
+    replacement=[99.]
+    def revised(*a,**kwargs):
+        return fetch(*a,**kwargs).assign(tmax=replacement[0],maxt=replacement[0])
+    monkeypatch.setattr(runner,'fetch_windows',revised)
+    with pytest.raises(ValueError,match='Changed observations'):
+        runner.main(args)
+    args+=['--replace-conflicts']
+    assert runner.main(args)==0
+    data=pd.read_parquet(target)
+    assert data.maxt.eq(99).all() and len(data)==2
+    assert not data.duplicated(['stid','window_start','window_end']).any()
+    assert not (tmp_path/model/'import_backups').exists()
+    # Failed validation preserves the active observations and cleans the stage.
+    before=target.read_bytes()
+    read=pd.read_parquet
+    replacement[0]=100.
+    def failed_validation(path,*a,**kwargs):
+        if Path(path).name.startswith('.ndfd_exp_'):
+            raise ValueError('simulated observation stage failure')
+        return read(path,*a,**kwargs)
+    monkeypatch.setattr(pd,'read_parquet',failed_validation)
+    with pytest.raises(ValueError,match='observation stage failure'):
+        runner.main(args)
+    assert target.read_bytes()==before
+    assert not list((tmp_path/model).rglob('.ndfd_exp_*.parquet'))
+    statuses=[json.loads(p.read_text())['status'] for p in manifests.glob('*.json')]
+    assert statuses.count('installed')==3 and statuses.count('failed')==1
+    monkeypatch.setattr(pd,'read_parquet',read)
+    assert runner.main(args)==0
+    assert pd.read_parquet(target).maxt.eq(100).all()
+    assert not (tmp_path/model/'import_backups').exists()

@@ -74,7 +74,7 @@ def main(argv=None):
                     report = dict(operation='observed_forecast_windows',profile=args.profile,element=element,
                         forecast_root=str(forecast_root),requested_station_windows=len(subset),returned_rows=len(data),
                         max_gap_minutes=args.max_gap_minutes)
-                    print('INSTALLED:',install_plan(plan,report,root,model=model))
+                    print('INSTALLED:',install_plan(plan,report,root,model=model,keep_backups=False))
                 else:
                     print('PREVIEW: add --apply to save' if plan else 'UNCHANGED: no new observations')
     return 0
