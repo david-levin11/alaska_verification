@@ -198,8 +198,12 @@ Values include compatibility columns `tmax`/`tmin` plus aliases `maxt`/`mint`,
 or `minrh`, in Fahrenheit/percent. Rows retain exact bounds, valid endpoint,
 report count, first/last reports, maximum gap, sensor, and available WFO metadata.
 
-These commands write locally under the selected archive root, preview by default, and back up changed
-monthly files. Matching reruns are no-ops; changed observations require explicit
+These commands write locally under the selected archive root and preview by default.
+Changed monthly files are staged, read back for validation, and atomically
+replaced without retaining full monthly backups. Lightweight JSON manifests
+are saved under `obs_exp/import_manifests/` and `obs_12hr/import_manifests/`.
+Temporary stages are cleaned up on success or a caught failure.
+Matching reruns are no-ops; changed observations require explicit
 `--replace-conflicts`. API failures exhaust retries and abort the current batch
 without saving partial results for that element/month; earlier completed
 element/month writes remain. The verification app must be configured separately
@@ -271,7 +275,7 @@ By default both new observation profiles follow `RUN_OBS`. Overrides:
 | `NDFD_EXP_STATION_CSV` | unset | Optional fixed forecast station inventory |
 | `NDFD_EXP_RECURSIVE` | `0` | Search input subdirectories when `1` |
 | `NDFD_EXP_REPLACE_CONFLICTS` | `0` | Allow forecast revisions/mapping changes when `1`; routine imports do not retain full-file backups |
-| `OBS_EXP_REPLACE_CONFLICTS` | `1` | Save updated/revised observations with backups |
+| `OBS_EXP_REPLACE_CONFLICTS` | `1` | Save updated/revised observations using validated atomic replacement without retained full-file backups |
 
 For a run dated November 30, the default observation endpoint range is November
 24 at 00Z through December 1 at 00Z, inclusive. This lookback lets later reports
@@ -348,12 +352,21 @@ manifest reports `partially_installed` and lists the completed paths. Rerun the
 same import (with the same conflict-replacement setting) to finish it; matching
 records are skipped. A failure before any replacement is reported as `failed`.
 
-Migration/initialization-repair tools and the separate experimental observation
-writers retain their existing backup/rollback behavior through the shared
-installer. This change affects routine NDFD_EXP forecast imports only.
-Existing `ndfd_exp/import_backups/` directories are not automatically deleted.
+The `obs_exp` and `obs_12hr` daily/standalone writers use the same no-backup
+write behavior automatically, including when revisiting recent periods with
+`--replace-conflicts`. Their station/window keys, replacement policy, coverage
+rules, date windows and daily schedule are unchanged; no cron flags are needed.
+A validation failure leaves the old monthly file intact; complete earlier
+element/month writes survive a later failure. Rerun the same command to finish
+the remaining work. Matching rows are skipped and no-op reruns create no new
+manifests.
+
+Migration and initialization-repair tools retain their existing backup/rollback
+behavior through the shared installer. Existing `ndfd_exp/import_backups/`,
+`obs_exp/import_backups/` and `obs_12hr/import_backups/` directories are not
+automatically deleted.
 After confirming the corresponding import succeeded and the active archives
-are correct, old forecast backup sets can be removed separately; they are not
+are correct, old routine backup sets can be removed separately; they are not
 used by routine imports or verification. Keep backups for interrupted repairs
 or migrations until those operations have been checked.
 
