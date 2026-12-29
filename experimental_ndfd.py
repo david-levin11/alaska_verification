@@ -354,8 +354,9 @@ def install_plan(plan,report,archive_root,*,model='ndfd_exp',keep_backups=True):
 
     Routine forecast imports opt out of full-file backups. With no backups,
     earlier replacements survive a later install failure, as in other model
-    archivers; the manifest identifies them for an idempotent retry. Repair,
-    migration and observation callers retain their existing rollback behavior.
+    archivers; the manifest identifies them for an idempotent retry. Routine
+    observation writers also opt out; repair and migration callers retain
+    their existing rollback behavior.
     """
     root = Path(archive_root)/model
     import_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')+'_'+uuid4().hex[:8]
