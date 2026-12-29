@@ -200,13 +200,94 @@ def test_cli_config_paths_preview_apply_and_offline_inventory(dataset,stations,t
     assert main(['--config',str(config),'--apply'])==0
     target=tmp_path/'model/ndfd_exp/gust/2026_11_archive.parquet'
     before=target.read_bytes()
+    assert not (tmp_path/'model/ndfd_exp/import_backups').exists()
+    manifests=list((tmp_path/'model/ndfd_exp/import_manifests').glob('*.json'))
+    assert len(manifests)==1
+    assert json.loads(manifests[0].read_text())['status']=='installed'
+    # A daily append and an explicitly allowed revision use the same no-backup
+    # path; the existing month is not copied on either write.
+    dataset.attrs['startProcTime']='20261110_0000'
+    write(dataset,inputs/'second.nc')
+    assert main(['--config',str(config),'--apply'])==0
+    updated=pd.read_parquet(target)
+    assert updated.init_time.nunique()==2
+    assert not (tmp_path/'model/ndfd_exp/import_backups').exists()
+    dataset.WindGust_SFC.values[:]=50
+    write(dataset,inputs/'second.nc')
+    assert main(['--config',str(config),'--apply','--replace-conflicts'])==0
+    revised=pd.read_parquet(target)
+    revised=revised.loc[revised.init_time.eq(pd.Timestamp('2026-11-07'))]
+    assert len(revised)==len(updated)//2
+    assert revised.wind_gust_kt.eq(50).all()
+    assert not (tmp_path/'model/ndfd_exp/import_backups').exists()
+    before=target.read_bytes()
+    manifests=list((tmp_path/'model/ndfd_exp/import_manifests').glob('*.json'))
     assert main(['--config',str(config),'--apply'])==0
     assert target.read_bytes()==before
+    assert len(list((tmp_path/'model/ndfd_exp/import_manifests').glob('*.json')))==len(manifests)
     output=capsys.readouterr().out
     assert 'UNCHANGED' in output
     assert 'Products extracted=1; archive updates=' in output
     assert 'missing_values' not in output and 'first_projection' not in output
     assert 'conflict_samples' not in output and 'grid_latitude' not in output
+
+
+def test_no_backup_staging_failure_preserves_all_originals(dataset,stations,tmp_path,monkeypatch):
+    path=write(dataset,tmp_path/'source.nc')
+    frames,report=extract_file(path,stations,elements=['wind','gust'])
+    root=tmp_path/'model'
+    install_plan(monthly_plan(frames,root),report,root,keep_backups=False)
+    frames['wind']['wind_speed_kt']=50
+    frames['gust']['wind_gust_kt']=60
+    plan=monthly_plan(frames,root,replace_conflicts=True)
+    originals={p:p.read_bytes() for p,_,_ in plan}
+    read=pd.read_parquet
+    validations=[0]
+    def failed_validation(path,*args,**kwargs):
+        if Path(path).name.startswith('.ndfd_exp_'):
+            validations[0]+=1
+            if validations[0]==2:raise ValueError('simulated validation failure')
+        return read(path,*args,**kwargs)
+    monkeypatch.setattr(pd,'read_parquet',failed_validation)
+    with pytest.raises(ValueError,match='validation failure'):
+        install_plan(plan,report,root,keep_backups=False)
+    assert all(p.read_bytes()==data for p,data in originals.items())
+    assert not (root/'ndfd_exp/import_backups').exists()
+    assert not list(root.rglob('.ndfd_exp_*.parquet'))
+    statuses=[json.loads(p.read_text())['status'] for p in (root/'ndfd_exp/import_manifests').glob('*.json')]
+    assert sorted(statuses)==['failed','installed']
+
+
+def test_no_backup_install_failure_records_partial_progress_and_retry(dataset,stations,tmp_path,monkeypatch):
+    import experimental_ndfd as module
+    frames,report=extract_file(write(dataset,tmp_path/'source.nc'),stations,elements=['wind','gust'])
+    root=tmp_path/'model'
+    install_plan(monthly_plan(frames,root),report,root,keep_backups=False)
+    frames['wind']['wind_speed_kt']=50
+    frames['gust']['wind_gust_kt']=60
+    plan=monthly_plan(frames,root,replace_conflicts=True)
+    second_before=plan[1][0].read_bytes()
+    replace=module.os.replace
+    calls=[0]
+    def fail_second(source,destination):
+        calls[0]+=1
+        if calls[0]==2:raise OSError('simulated replacement failure')
+        return replace(source,destination)
+    monkeypatch.setattr(module.os,'replace',fail_second)
+    with pytest.raises(OSError,match='replacement failure'):
+        install_plan(plan,report,root,keep_backups=False)
+    pd.testing.assert_frame_equal(pd.read_parquet(plan[0][0]),plan[0][1])
+    assert plan[1][0].read_bytes()==second_before
+    manifests=[json.loads(p.read_text()) for p in (root/'ndfd_exp/import_manifests').glob('*.json')]
+    partial=next(m for m in manifests if m['status']=='partially_installed')
+    assert partial['installed_paths']==[str(plan[0][0])]
+    assert not list(root.rglob('.ndfd_exp_*.parquet'))
+    monkeypatch.setattr(module.os,'replace',replace)
+    retry=monthly_plan(frames,root,replace_conflicts=True)
+    assert len(retry)==1
+    install_plan(retry,report,root,keep_backups=False)
+    assert not monthly_plan(frames,root)
+    assert not (root/'ndfd_exp/import_backups').exists()
 
 
 def test_preview_detects_conflicts_between_batch_inputs(dataset,stations,tmp_path):
