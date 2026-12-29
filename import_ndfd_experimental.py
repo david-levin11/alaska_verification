@@ -71,7 +71,7 @@ def main(argv=None):
     parser.add_argument('--recursive',action='store_true',default=None)
     parser.add_argument('--apply',action='store_true',help='Install archives after validating each input file')
     parser.add_argument('--allow-empty',action='store_true',help='Return success when an existing input directory has no matching exports')
-    parser.add_argument('--replace-conflicts',action='store_true',help='Allow replacement after backup; also works in preview')
+    parser.add_argument('--replace-conflicts',action='store_true',help='Allow replacement of conflicting records; also works in preview')
     args = parser.parse_args(argv)
     config = {}
     if args.config:
@@ -131,7 +131,7 @@ def main(argv=None):
             if not plan:
                 print('UNCHANGED: matching forecasts already archived')
             elif args.apply:
-                manifest = install_plan(plan,report,root)
+                manifest = install_plan(plan,report,root,keep_backups=False)
                 print(f'INSTALLED: {manifest}',flush=True)
             else:
                 print('PREVIEW: no archive files written; add --apply to install')

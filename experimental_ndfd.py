@@ -336,7 +336,7 @@ def monthly_plan(frames,archive_root,*,replace_conflicts=False,existing=None):
                             new_grid={c:b.loc[key].get(c) for c in ('grid_latitude','grid_longitude','grid_distance_km')}))
                     if conflicts and not replace_conflicts:
                         raise ValueError(f'{destination}: {conflicts} conflicting rows; '
-                            'use --replace-conflicts to replace them with backups on --apply')
+                            'use --replace-conflicts to replace them on --apply')
                     # Identical forecasts are no-ops even if provenance differs.
                     unchanged = shared[equal.all(axis=1).to_numpy()]
                     new = new.loc[~pd.MultiIndex.from_frame(new[KEYS]).isin(unchanged)]
@@ -349,14 +349,26 @@ def monthly_plan(frames,archive_root,*,replace_conflicts=False,existing=None):
     return plan
 
 
-def install_plan(plan,report,archive_root,*,model='ndfd_exp'):
-    """Stage and validate all files before backup/install; roll back exceptions."""
+def install_plan(plan,report,archive_root,*,model='ndfd_exp',keep_backups=True):
+    """Validate stages, then atomically replace each monthly file.
+
+    Routine forecast imports opt out of full-file backups. With no backups,
+    earlier replacements survive a later install failure, as in other model
+    archivers; the manifest identifies them for an idempotent retry. Repair,
+    migration and observation callers retain their existing rollback behavior.
+    """
     root = Path(archive_root)/model
     import_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')+'_'+uuid4().hex[:8]
     backup = root/'import_backups'/import_id
-    backup.mkdir(parents=True,exist_ok=False)
-    manifest = backup/'manifest.json'
-    report = dict(report,status='staging',changes=[dict(path=str(p),**details) for p,_,details in plan])
+    if keep_backups:
+        backup.mkdir(parents=True,exist_ok=False)
+        manifest = backup/'manifest.json'
+    else:
+        manifests = root/'import_manifests'
+        manifests.mkdir(parents=True,exist_ok=True)
+        manifest = manifests/f'{import_id}.json'
+    report = dict(report,status='staging',keep_backups=keep_backups,installed_paths=[],
+        changes=[dict(path=str(p),**details) for p,_,details in plan])
     staged,installed = [],[]
     def save(): manifest.write_text(json.dumps(report,indent=2,default=json_default),encoding='utf-8')
     save()
@@ -369,7 +381,7 @@ def install_plan(plan,report,archive_root,*,model='ndfd_exp'):
             staged.append((destination,stage))
             data.to_parquet(stage,index=False)
             pd.testing.assert_frame_equal(data,pd.read_parquet(stage),check_dtype=False)
-            if destination.exists():
+            if keep_backups and destination.exists():
                 original = backup/destination.relative_to(root)
                 original.parent.mkdir(parents=True,exist_ok=True)
                 shutil.copy2(destination,original)
@@ -377,13 +389,20 @@ def install_plan(plan,report,archive_root,*,model='ndfd_exp'):
         for destination,stage in staged:
             os.replace(stage,destination)
             installed.append(destination)
+            report['installed_paths'].append(str(destination))
+            save()
         report['status']='installed';save()
     except Exception:
-        for destination in reversed(installed):
-            original = backup/destination.relative_to(root)
-            if original.exists(): shutil.copy2(original,destination)
-            else: destination.unlink(missing_ok=True)
-        report['status']='rolled_back';save()
+        if keep_backups:
+            for destination in reversed(installed):
+                original = backup/destination.relative_to(root)
+                if original.exists(): shutil.copy2(original,destination)
+                else: destination.unlink(missing_ok=True)
+            report['installed_paths']=[]
+            report['status']='rolled_back'
+        else:
+            report['status']='partially_installed' if installed else 'failed'
+        save()
         raise
     finally:
         for _,stage in staged: stage.unlink(missing_ok=True)
