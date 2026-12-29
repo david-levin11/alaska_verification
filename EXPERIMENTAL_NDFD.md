@@ -270,7 +270,7 @@ By default both new observation profiles follow `RUN_OBS`. Overrides:
 | `OBS_EXP_LOOKBACK_DAYS` | `7` | Retry the last seven completed UTC days for both profiles |
 | `NDFD_EXP_STATION_CSV` | unset | Optional fixed forecast station inventory |
 | `NDFD_EXP_RECURSIVE` | `0` | Search input subdirectories when `1` |
-| `NDFD_EXP_REPLACE_CONFLICTS` | `0` | Allow forecast revisions/mapping changes with backups when `1` |
+| `NDFD_EXP_REPLACE_CONFLICTS` | `0` | Allow forecast revisions/mapping changes when `1`; routine imports do not retain full-file backups |
 | `OBS_EXP_REPLACE_CONFLICTS` | `1` | Save updated/revised observations with backups |
 
 For a run dated November 30, the default observation endpoint range is November
@@ -312,15 +312,23 @@ valid periods can cross into the following month. Hawaii may use
 change that app.
 
 Preview is the default and does not write archives. With `--apply`, each source
-file's changed monthly archives are staged and read back for validation before
-installation. Backups and a JSON manifest are retained under
-`ndfd_exp/import_backups/<import-id>/`. The manifest includes source SHA256,
-station selection, validity ranges, missing values, and changed destinations.
+file's changed monthly archives are staged beside their destinations and read
+back for validation before installation. Each monthly file is then replaced
+atomically, matching the usual model archive write pattern. Routine imports
+do **not** copy or retain previous monthly Parquet files, including when
+`--replace-conflicts` is enabled. This applies automatically to the daily cron
+importer; no new cron setting is needed.
+
+A lightweight JSON manifest is retained under
+`ndfd_exp/import_manifests/<import-id>.json`. It includes source SHA256, station
+selection, validity ranges, missing values, changed destinations and the paths
+successfully installed. Temporary Parquet stages are removed on success or a
+caught failure. Unchanged reimports do not create a manifest or rewrite files.
 
 Reruns skip matching records. Keys include station, initialization, valid time,
 and both window bounds. Conflicting values stop the import by default. To review
 an intentional revision, preview with `--replace-conflicts`; then add `--apply`
-to install it with backups. Console output shows concise product, update, row,
+to install it. Console output shows concise product, update, row,
 and conflict counts. Detailed period/coverage statistics and up to ten conflict
 samples per file (changed values, source hashes, and extraction coordinates)
 are retained in the installation manifest rather than printed. Fresh Synoptic inventories
@@ -331,13 +339,29 @@ change from a different export. Changed period bounds represent different record
 replacing an entire superseded issuance with different periods requires review
 and removal of those obsolete records separately.
 
-Imports are transactional **per source file**, not per directory. A caught
-installation error restores that file's original monthly archives. Earlier
-completed source files remain installed if a later source fails. An importer
-lock prevents simultaneous writes by another instance of this importer. After
-an abrupt machine/process termination, inspect manifests and backups before
-removing a stale `.import.lock` or restarting. Do not run other tools that edit
-the same `ndfd_exp` files concurrently.
+Atomicity is **per monthly file**, not per source file or directory. All stages
+for a source file must pass validation before any destination is replaced. A
+staging or validation failure leaves the existing archives intact. If an error
+occurs after some replacements, those complete updated files remain installed;
+the remaining files retain their previous contents. The command fails and the
+manifest reports `partially_installed` and lists the completed paths. Rerun the
+same import (with the same conflict-replacement setting) to finish it; matching
+records are skipped. A failure before any replacement is reported as `failed`.
+
+Migration/initialization-repair tools and the separate experimental observation
+writers retain their existing backup/rollback behavior through the shared
+installer. This change affects routine NDFD_EXP forecast imports only.
+Existing `ndfd_exp/import_backups/` directories are not automatically deleted.
+After confirming the corresponding import succeeded and the active archives
+are correct, old forecast backup sets can be removed separately; they are not
+used by routine imports or verification. Keep backups for interrupted repairs
+or migrations until those operations have been checked.
+
+An importer lock prevents simultaneous writes by another importer instance.
+After an abrupt machine/process termination, inspect the manifests and actual
+destination files before removing a stale `.import.lock` or restarting; the
+last successful replacement may precede its manifest update. Do not run other
+tools that edit the same `ndfd_exp` files concurrently.
 
 ## Validation
 
